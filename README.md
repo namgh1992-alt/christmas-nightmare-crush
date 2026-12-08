@@ -13,3 +13,8 @@
 ## 업데이트 방법
 작업 폴더에서 `python3 build.py --web` → 생성된 `dist/` 안의 내용으로 이 저장소를 바꿔 올리면 됩니다.
 진행 상황은 각 기기 브라우저(localStorage)에 저장돼요.
+
+## 소리
+- 배경음악: 저작권이 끝난 전통 캐럴(We Wish You a Merry Christmas, Deck the Halls, God Rest Ye Merry Gentlemen, Carol of the Bells, Greensleeves, Up on the Housetop, Jingle Bells, Silent Night)을 이 게임용으로 새로 편곡해 브라우저에서 합성해요.
+- 효과음: 캐릭터·무기마다 브라우저에서 합성해요.
+- `audio/` 폴더에 같은 이름의 mp3(예: MMAudio·ACE-Step으로 만든 파일)와 `list.json`을 넣으면 그 파일로 바뀌어요. 파일 이름은 `audio/README.txt` 참고.
