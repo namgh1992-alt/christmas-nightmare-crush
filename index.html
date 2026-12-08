@@ -1127,7 +1127,7 @@ function startDemo(){
 /* ===================== 턴 흐름 ===================== */
 const aliveOf=t=>GS.units.filter(u=>u.alive&&u.team===t);
 function nextTurn(){
-  if(GS.prevW){if(GS.weapon==='rope'&&GS.ammo[0][GS.prevW]>0)GS.weapon=GS.prevW;GS.prevW=null}
+  GS.prevW=null;GS.aiIntent=0;
   if(GS.tutorial){const s=GS.units.find(v=>v.kind==='santa');if(s&&!s.alive){s.alive=true;s.hp=s.maxHp;s.x=820;s.y=surfaceY(820)-20;s.vx=s.vy=0;GS.graves=[]}
     if(!aliveOf(1).length){if(TSTEPS[TUT.i]&&TUT.i===10){TUT.st.dummyDown=true;GS.phase='idle';return}tutRespawnDummy()}GS.team=1;GS.wind=0}
   if(!aliveOf(1).length)return winStage();
@@ -1237,6 +1237,12 @@ function shootRope(u){
   GS.ropeMiss={x:u.x+a.x*430,y:u.y+a.y*430,t:0.3};SFX.click();
 }
 
+/* 누른 곳(tx,ty) 쪽으로 로프 발사 — 매달려 있으면 놓고 새로 걸어요 */
+function shootRopeAt(u,tx,ty){if(u.rope){u.rope=null}
+  const vx=tx-u.x,vy=ty-u.y,l=Math.hypot(vx,vy)||1,ax=vx/l,ay=vy/l;if(Math.abs(vx)>4)u.face=Math.sign(vx);u.aim=clamp(Math.atan2(-vy,Math.abs(vx)),-1.5,1.5);
+  for(let d=u.r;d<480;d+=3){const x=u.x+ax*d,y=u.y+ay*d;
+    if(solid(x,y)){u.rope={ax:x,ay:y,len:Math.max(22,d-4)};SFX.rope();u.ground=false;sparkle(x,y,'#ffd34f');return true}}
+  GS.ropeMiss={x:u.x+ax*480,y:u.y+ay*480,t:0.35};SFX.click();return false}
 /* ===================== 데미지 / 폭발 / 이펙트 ===================== */
 function damageUnit(u,d){if(!u.alive||d<=0)return;u.hp=Math.max(0,u.hp-d);u.hurt=0.6;
   addText(u.x,u.y-u.r-14,'-'+d,u.team?'#ffd34f':'#ff8a8a',1.1,d>=30?26:18);
@@ -1441,7 +1447,7 @@ function doFire(u,key,power,tgt){
   if(['rocket','coal','chain','homing','cookie','nutShot','jellybean','iciclebow'].includes(key)){u.vx-=a.x*25;cam.kick=Math.max(cam.kick,0.03)}
   GS.charging=false;GS.power=0;cam.free=0;updateWeaponChip();
   const RETREAT={cracker:4,mistletoe:4,ornament:GS.fuse,ornacluster:GS.fuse,bell:3.4};
-  if(ends){const rt=u.human?RETREAT[key]:0;if(rt){GS.phase='retreat';GS.retreat=rt;banner('도망쳐요!',Math.ceil(rt)+'초 안에 멀리 피하세요')}else toSettle()} // 공격하면 바로 차례 종료, 놓는 폭탄은 4초 도망
+  if(ends){const rt=u.human?(RETREAT[key]||clamp(GS.timer,0,3)):0;/* 사람 차례는 쏜 뒤 남은 시간(최대 3초) 동안 로프로 이동 가능 */if(rt){GS.phase='retreat';GS.retreat=rt;banner('도망쳐요!',Math.ceil(rt)+'초 · 화면을 톡하면 로프로 피할 수 있어요')}else toSettle()} // 공격하면 바로 차례 종료, 놓는 폭탄은 4초 도망
 }
 function hitscan(u,dmg,kb,off,small){const an=u.aim+(off||0),a={x:Math.cos(an)*u.face,y:-Math.sin(an)};let x=u.x+a.x*(u.r+2),y=u.y+a.y*(u.r+2);const x0=x,y0=y;SFX.shoot();
   for(let d=0;d<720;d+=2){x+=a.x*2;y+=a.y*2;if(y>H||x<0||x>W)break;
@@ -1471,7 +1477,28 @@ function aiSearch(u,key,tg){let best=null;
     const pt=simulate(u,key,face,deg*Math.PI/180,pw);if(!pt)continue;const d=Math.hypot(pt.x-tg.x,pt.y-tg.y);
     if(Math.hypot(pt.x-u.x,pt.y-u.y)<45)continue;if(!best||d<best.d)best={d,face,ang:deg*Math.PI/180,pw,x:pt.x,y:pt.y}}
   return best}
-function aiPlan(u){const st=STAGES[GS.stage],foes=aliveOf(1-u.team),mates=aliveOf(u.team).filter(v=>v!==u);if(!foes.length)return null;
+/* AI도 자리를 옮겨요: 맞히기 어려우면(또는 가끔) 걷거나 로프를 타고 이동한 뒤 다시 노려요 */
+function aiMoveChoice(u,tg,score){
+  if(u.chained||!u.ground)return null;if(!(score<18||Math.random()<0.35))return null;
+  const d=tg.x-u.x;let dir=Math.sign(d)||1;if(Math.abs(d)<110)dir=-dir;
+  if(tg.y<u.y-50||Math.random()<0.5){for(const deg of[62,52,72,44,80]){const a=deg*Math.PI/180,ax=Math.cos(a)*dir,ay=-Math.sin(a);
+      for(let s=u.r+6;s<380;s+=4){const x=u.x+ax*s,y=u.y+ay*s;if(x<20||x>W-20||y<6)break;
+        if(solid(x,y)){if(y<u.y-50&&s>70)return{mode:'rope',dir,ax:x,ay:y,len:s-4};break}}}}
+  let best=null;for(let s=60;s<=240;s+=30){const x=u.x+dir*s;if(x<40||x>W-40)break;const sy=surfaceY(x);
+    if(sy>WATER-40||Math.abs(sy-(u.y+u.r))>110)break;best={mode:'walk',dir,tx:x}}
+  return best}
+function aiMoveStep(u,p,dt){const m=p.move;p.t+=dt;GS.aiIntent=0;if(p.t<p.think){u.face=m.dir;return}
+  const done=()=>{GS.aiIntent=0;let np=null;try{np=aiPlan(u,true)}catch(e){console.warn(e)}GS.ai=np;if(!np)toSettle()};
+  if(m.mode==='walk'){GS.aiIntent=Math.abs(u.x-m.tx)>8?m.dir:0;
+    m.st=(m.st||0)+dt;if(u.ground&&Math.abs(u.x-(m.lx??u.x))<0.4)m.stk=(m.stk||0)+dt;else m.stk=0;m.lx=u.x;
+    if(m.stk>0.35&&u.ground){u.vy=-280;u.vx=m.dir*120;u.ground=false;m.stk=0;m.jumps=(m.jumps||0)+1}
+    if((!GS.aiIntent&&u.ground)||m.st>3.2||m.jumps>2)done();return}
+  if(!m.ph){u.face=m.dir;u.aim=1;if(solid(m.ax,m.ay)){u.rope={ax:m.ax,ay:m.ay,len:m.len};u.ground=false;SFX.rope();sparkle(m.ax,m.ay,'#ffd34f')}m.ph=u.rope?1:2;m.rt=0;return}
+  m.rt+=dt;
+  if(m.ph===1){if(!u.rope){m.ph=2;return}GS.aiIntent=m.dir;u.rope.len=Math.max(30,u.rope.len-40*dt);
+    if((m.rt>0.8&&u.vx*m.dir>90&&u.vy<40)||m.rt>2.2){u.rope=null;u.vy-=60;m.ph=2;m.rt=0}return}
+  if(u.ground&&m.rt>0.25||m.rt>4)done()}
+function aiPlan(u,noMove){const st=STAGES[GS.stage],foes=aliveOf(1-u.team),mates=aliveOf(u.team).filter(v=>v!==u);if(!foes.length)return null;
   const pool=GS.ammo[u.team],specials=u.team===1?(u.boss?st.weapons:[st.weapons[0]]):[];
   const can=k=>specials.includes(k)||(pool[k]>0&&(pool[k]>=99||AI_LIM[GS.stage].includes(k)));
   foes.sort((a,b)=>dist(a,u)-dist(b,u));
@@ -1509,9 +1536,11 @@ function aiPlan(u){const st=STAGES[GS.stage],foes=aliveOf(1-u.team),mates=aliveO
     else{plan.face=Math.sign(tg.x-u.x)||1;plan.ang=0.8;plan.pw=0.6}}
   else if(['cookie','nutShot','jellybean','iciclebow','canebat'].includes(o.key)){const dx=Math.abs(tg.x-u.x);plan.face=Math.sign(tg.x-u.x)||1;plan.ang=Math.atan2(-(tg.y-u.y),dx)+(o.key==='iciclebow'?dx*0.00035:0)+(o.key==='canebat'?0.6:0)+randn()*err*0.12}
   else plan.face=Math.sign(tg.x-u.x)||1;
+  if(!noMove&&o.key!=='gust'){const mv=aiMoveChoice(u,tg,o.score);if(mv)return{move:mv,t:0,think:rnd(0.5,0.9),tg}}
   GS.lastGust=o.key==='gust';return plan}
 function aiUpdate(u,dt){const p=GS.ai;
   if(!p){GS.aiWait+=dt;if(GS.aiWait>6)toSettle();return}
+  if(p.move){aiMoveStep(u,p,dt);return}
   p.t+=dt;if(p.face)u.face=p.face;
   if(p.ang!=null)u.aim=lerp(u.aim,p.ang,Math.min(1,dt*4));
   if(p.t<p.think)return;
@@ -1529,7 +1558,7 @@ function update(dt){
   if(act){if(u.human){intent=(GS.charging&&!u.rope)||GS.remote?0:(keys.right?1:0)-(keys.left?1:0);
       if(!GS.charging&&!GS.remote&&!u.jetOn){if(keys.up)u.aim=Math.min(1.5,u.aim+1.5*dt);if(keys.down)u.aim=Math.max(-1.5,u.aim-1.5*dt)}
       if(GS.charging){GS.power+=dt*0.85;if(GS.power>=1){GS.power=1;fireUp()}}}
-    else if(GS.phase==='aim')aiUpdate(u,dt)}
+    else if(GS.phase==='aim'){aiUpdate(u,dt);intent=GS.aiIntent||0}}
   for(const v of GS.units)stepUnit(v,dt,v===u?intent:0);
   for(const p of GS.projs)if(!p.dead)stepProj(p,dt);GS.projs=GS.projs.filter(p=>!p.dead);
   for(const m of GS.mines)if(!m.dead)stepMine(m,dt);GS.mines=GS.mines.filter(m=>!m.dead);
@@ -1926,7 +1955,7 @@ const TSTEPS=[
  {t:'⑤ 바람 읽기',p:'위쪽 풍향계와 막대를 보세요. 바람이 부는 쪽으로 로켓이 밀려요. 바람이 셀수록 반대쪽을 조금 더 노려요. 바람은 차례마다 바뀌어요.',hl:['.wind'],next:1},
  {t:'⑥ 무기고 열기',p:'오른쪽 위 선물 꼬리표 버튼을 누르면 산타의 선물 무기고가 열려요. (키보드 Tab)',hl:['#bWeapon'],ok:s=>s.menu},
  {t:'⑦ 던지는 무기',p:'무기고에서 <b>장식볼 수류탄</b>을 골라 던져 보세요. 통통 튀다가 퓨즈 시간이 지나면 터져요. 시계 버튼으로 퓨즈를 1~5초로 바꿀 수 있어요.',hl:['#bWeapon','#bFuse'],ok:s=>s.fired.ornament},
- {t:'⑧ 전구 로프',p:'로프 버튼을 톡 누르면 전구 로프가 바로 장착되어 조준한 쪽 땅에 걸려요. 위쪽 땅을 조준하고 걸어 보세요! 매달린 채 <b>로프 버튼을 좌우로 끌면 스윙</b>, 위아래로 끌면 줄이 감기고 풀려요. 다시 톡 누르면 놓고 날아가요(쓰던 무기로 돌아와요).',hl:['#bRope','.aimcol'],ok:s=>s.rope},
+ {t:'⑧ 전구 로프',p:'로프 버튼을 누르면 전구 로프가 장착돼요. 이제 <b>화면에서 걸고 싶은 땅을 톡!</b> 그곳으로 로프가 날아가 걸려요. 매달린 채 화면을 <b>좌우로 끌면 반동</b>, <b>위아래로 끌면 줄 길이</b>가 바뀌어요. 다른 곳을 톡하면 새로 걸고, 점프 버튼을 누르면 놓아요. 매달린 채 다른 무기를 고르면 끌어서 조준할 수 있어요!',hl:['#bRope','.aimcol'],ok:s=>s.rope},
  {t:'⑨ 목표를 찍는 무기',p:'<b>썰매 공습</b>처럼 목표를 찍는 무기도 있어요. 무기고에서 썰매 공습을 고르고, 화면을 끌어 허수아비 쪽으로 간 뒤 노릴 곳을 톡! 그다음 발사 버튼을 눌러요.',hl:['#bWeapon','#bFire'],ok:s=>s.fired.sleigh},
  {t:'⑩ 연습 허수아비 물리치기',p:'이제 배운 걸 모두 써서 연습 허수아비를 물리쳐 보세요! 어떤 무기든 좋아요. 물에 떨어뜨려도 이겨요.',hl:[],ok:s=>s.dummyDown},
  {t:'훈련 완료!',p:'멋져요, 이제 진짜 크리스마스 수호대예요! 다음 화면의 <b>수호대 도감</b>에서 모든 선물 무기와 나이트메어를 알아본 뒤 출동해요.',next:1,end:1}];
@@ -1980,7 +2009,7 @@ let hudT=0,lastTimer=-1;
 function refreshHud(){const s=t=>GS.units.filter(u=>u.team===t).reduce((a,u)=>a+(u.alive?u.hp:0),0),m=t=>GS.units.filter(u=>u.team===t).reduce((a,u)=>a+u.maxHp,0);
   for(const t of[0,1]){const v=s(t),mx=m(t)||1;$('#hp'+t).style.setProperty('--w',(v/mx*100)+'%');$('#hp'+t+'t').textContent=v}
   const w=GS.wind;$('#vane').classList.toggle('l',w<0);$('#wfill').style.setProperty('--w',Math.abs(w)*100+'%');$('#windTxt').textContent=Math.round(Math.abs(w)*10)||'0';
-  const u=GS.cur;$('#bRope').classList.toggle('hang',!!(u&&u.rope));$('#ropeHint').textContent=u&&u.rope?'◀끌어서 스윙▶':'▲끌어서 조준▼';$('#bFire').classList.toggle('charging',GS.charging&&!!(u&&u.human));$('#bFire').style.setProperty('--pw',GS.power);$('#turnName').textContent=u?(EMO[u.kind]||'👻')+' '+u.name:'-';$('#timer').classList.toggle('ai',!!(u&&!u.human));
+  const u=GS.cur;$('#bRope').classList.toggle('hang',!!(u&&u.rope));$('#ropeHint').textContent=!u?'':GS.weapon==='rope'||GS.phase==='retreat'?(u.rope?'톡하면 놓기':'화면을 톡!'):(u.rope?'끌어서 조준':'톡: 로프 장착');$('#bFire').classList.toggle('charging',GS.charging&&!!(u&&u.human));$('#bFire').style.setProperty('--pw',GS.power);$('#turnName').textContent=u?(EMO[u.kind]||'👻')+' '+u.name:'-';$('#timer').classList.toggle('ai',!!(u&&!u.human));
   $('#ctl').classList.toggle('off',!canAct());$('#bFire').classList.toggle('dis',GS.phase==='retreat');$('#bWeapon').classList.toggle('dis',GS.phase==='retreat');$('#ropeLen').hidden=!(canAct()&&u.rope);
   if(GS.remote)$('#fireTxt').textContent=GS.remote.mode==='walk'?'날기':'펑!';else if(u&&u.jetOn)$('#fireTxt').textContent='끄기';else if(PWK[GS.weapon])updateWeaponChip()}
 function renderOrder(){const list=turnOrder(5);$('#order').innerHTML=list.map((v,i)=>`<span class="${i===0?'next':''}${v.team?' e':''}" title="${esc(v.name)}">${EMO[v.kind]||'👻'}</span>`).join('')}
@@ -1998,13 +2027,13 @@ function updateAimMode(){const on=canAct()&&GS.phase==='aim'&&isTargetWeapon()&&
 /* ===================== 입력 ===================== */
 const canAct=()=>GS.mode==='battle'&&!GS.paused&&GS.cur&&GS.cur.alive&&GS.cur.human&&(GS.phase==='aim'||GS.phase==='retreat');
 const canFire=()=>canAct()&&GS.phase==='aim';
-function actJump(){if(!canAct())return;const u=GS.cur;if(GS.remote&&GS.remote.mode==='run'){GS.remote.jumpReq=true;return}if(u.rope){u.rope=null;u.vy-=60;if(GS.prevW&&GS.weapon==='rope'){GS.weapon=GS.prevW;GS.prevW=null;updateWeaponChip()}return}
+function actJump(){if(!canAct())return;const u=GS.cur;if(GS.remote&&GS.remote.mode==='run'){GS.remote.jumpReq=true;return}if(u.rope){u.rope=null;u.vy-=60;return}
   if(u.ground){if(TUT.on)TUT.st.jumped=true;u.vy=-(u.chained?130:280);u.vx=u.face*(u.chained?50:120);u.ground=false;SFX.click()}}
-function actRope(){if(!canAct())return;cam.free=0;const u=GS.cur,had=!!u.rope;shootRope(u);
-  if(had&&!u.rope&&GS.prevW&&GS.weapon==='rope'&&GS.ammo[0][GS.prevW]>0){const p=GS.prevW;GS.prevW=null;GS.weapon=p;GS.target=null;updateWeaponChip()}}
+function actRope(){if(!canAct())return;cam.free=0;shootRope(GS.cur)}
 /* 로프 버튼: 톡 = 로프 장착+걸기/놓기 · 매달려 좌우로 끌기 = 스윙 · 위아래로 끌기 = 조준(매달린 중엔 줄 길이) */
 function ropeTap(){if(!canAct())return;const u=GS.cur;
-  if(!u.rope&&GS.weapon!=='rope'&&!GS.charging&&!GS.remote){GS.prevW=GS.weapon;GS.weapon='rope';GS.target=null;updateWeaponChip();chPose(u,'pick',0.4,0,1)}
+  if(GS.weapon!=='rope'&&GS.phase==='aim'&&!GS.charging&&!GS.remote){GS.weapon='rope';GS.target=null;updateWeaponChip();chPose(u,'pick',0.4,0,1);SFX.click();
+    if(!GS.ropeTold){GS.ropeTold=1;banner('반짝이 전구 로프 장착!','화면을 톡 → 그곳으로 로프 · 좌우로 끌기 = 반동 · 위아래로 끌기 = 줄 길이')}return}
   actRope()}
 (()=>{const b=$('#bRope');let P=null;
   const clear=()=>{keys.left=keys.right=keys.rup=keys.rdn=0};
@@ -2055,11 +2084,28 @@ $('#bHome').addEventListener('click',()=>{cam.free=0});
 $('#bSpeed').addEventListener('click',()=>{GS.speed=GS.speed===1?2:1;$('#bSpeed').textContent=GS.speed+'×'});
 // 캔버스: 끌어서 둘러보기 / 눌러서 목표 지정
 let drag=null;
-cv.addEventListener('pointerdown',e=>{audioInit();drag={x:e.clientX,y:e.clientY,moved:false,cx:cam.x,cy:cam.y,remote:!!(GS.remote&&canFire())};try{cv.setPointerCapture(e.pointerId)}catch(_){}});
+/* 로프 조작(태블릿): 로프를 골랐거나, 무기를 쓴 뒤 남은 시간에는
+   화면 톡 = 그곳으로 로프 발사 · 좌우로 끌기 = 반동(매달림)/걷기(땅) · 위아래로 끌기 = 줄 길이
+   매달린 채 다른 무기를 고르면 로프는 그대로 두고, 끌기로 조준점을 맞춰요 */
+const ropeCtl=()=>canAct()&&!GS.remote&&!GS.cur.jetOn&&!GS.charging&&(GS.weapon==='rope'||GS.phase==='retreat');
+const hangAim=()=>canFire()&&!!GS.cur.rope&&GS.weapon!=='rope'&&!isTargetWeapon()&&!GS.remote;
+const toWorld=e=>({x:cam.x+(e.clientX-VW/2)/cam.z,y:cam.y+(e.clientY-VH/2)/cam.z});
+const ropeKeysOff=()=>{keys.left=keys.right=keys.rup=keys.rdn=0};
+function aimAt(u,p){const vx=p.x-u.x,vy=p.y-u.y;if(Math.abs(vx)>6)u.face=Math.sign(vx);u.aim=clamp(Math.atan2(-vy,Math.max(1,Math.abs(vx))),-1.5,1.5)}
+cv.addEventListener('pointerdown',e=>{audioInit();drag={x:e.clientX,y:e.clientY,moved:false,cx:cam.x,cy:cam.y,remote:!!(GS.remote&&canFire()),rc:ropeCtl(),ha:hangAim()};try{cv.setPointerCapture(e.pointerId)}catch(_){}});
 cv.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)>8)drag.moved=true;
+  if(drag.rc||drag.ha){if(!canAct()){ropeKeysOff();return}const u=GS.cur;cam.free=0;
+    if(drag.ha&&!(GS.phase==='retreat')){if(drag.moved){aimAt(u,toWorld(e));if(TUT.on)TUT.st.aimed+=0.02}return}
+    ropeKeysOff();if(!drag.moved)return;const DZ=16;
+    if(Math.abs(dx)>DZ&&Math.abs(dx)>=Math.abs(dy)*0.5){if(dx>0)keys.right=1;else keys.left=1}
+    if(u.rope&&Math.abs(dy)>DZ&&Math.abs(dy)>=Math.abs(dx)*0.5){if(dy<0)keys.rup=1;else keys.rdn=1}
+    return}
   if(drag.remote){const p=GS.remote;if(p&&drag.moved){if(p.mode==='fly'&&Math.hypot(dx,dy)>14)p.steer=Math.atan2(dy,dx);else if(p.mode==='run'&&Math.abs(dx)>18)p.dir=Math.sign(dx)}return}
   if(drag.moved&&GS.mode==='battle'){cam.free=isTargetWeapon()&&canAct()?1e9:3.5;cam.x=drag.cx-dx/cam.z;cam.y=drag.cy-dy/cam.z}});
+cv.addEventListener('pointercancel',()=>{if(drag&&(drag.rc||drag.ha))ropeKeysOff();drag=null});
 cv.addEventListener('pointerup',e=>{if(drag&&drag.remote){const tap=!drag.moved;drag=null;if(tap&&GS.remote)fireDown();return}
+  if(drag&&(drag.rc||drag.ha)){const d=drag;drag=null;ropeKeysOff();
+    if(!d.moved&&canAct()){const u=GS.cur;if(ropeCtl()){cam.free=0;shootRopeAt(u,...Object.values(toWorld(e)))}else if(d.ha)aimAt(u,toWorld(e))}return}
   if(drag&&!drag.moved&&canFire()&&isTargetWeapon()){
     GS.target={x:cam.x+(e.clientX-VW/2)/cam.z,y:cam.y+(e.clientY-VH/2)/cam.z};SFX.beep();updateWeaponChip();
     if(PWK[GS.weapon].fire==='charge'){cam.free=0.8;banner('목표 고정!','이제 산타 쪽으로 돌아와 각도·힘을 맞춰 쏘세요')}else banner('목표 고정!','발사 버튼을 누르면 썰매 출동')}drag=null});
