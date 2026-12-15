@@ -1607,7 +1607,10 @@ function paintSkinBack(bm,sk){const b=back.getContext('2d'),img=b.createImageDat
 /* ---------- 하늘: 파노라마 + 중경 실루엣 (시차 스크롤) ---------- */
 function drawSkinSky(sk,t){const c=ctx,img=sk.sky;let h=VH*1.12,w=h*img.width/img.height;if(w<VW*1.3){w=VW*1.3;h=w*img.height/img.width}
   const tx=clamp(cam.x/W,0,1),ty=clamp(cam.y/H,0,1);c.drawImage(img,-tx*(w-VW),-(h-VH)*(0.3+ty*0.5),w,h);
-  const m=sk.mid,mi=sk.info.mid;if(!m)return;const mh=VH*0.36,mw=mh*m.width/m.height,y0=VH*0.84-mh+(0.5-ty)*VH*0.1;
+  const m=sk.mid,mi=sk.info.mid;if(!m)return;const mh=VH*0.36,mw=mh*m.width/m.height;
+  /* 먼 마을(중간 배경)은 실제 물 높이에 맞춰 내려가요. 카메라가 하늘 높이 올라가도 배경의 얼음 호수가
+     물처럼 화면 아래에 보여서 "캐릭터가 물 아래에 있는 것처럼" 보이던 문제를 막아요. */
+  const wy=VH/2+(WATER-cam.y)*(cam.z||1),y0=Math.max(VH*0.84-mh+(0.5-ty)*VH*0.1,wy-mh*0.55);
   let ox=-((cam.x*0.3)%mw);if(ox>0)ox-=mw;for(let x=ox;x<VW;x+=mw-1)c.drawImage(m,x,y0,mw,mh);
   if(mi.fill){c.fillStyle=mi.fill;c.fillRect(0,y0+mh-2,VW,VH)}}
 function drawSkinPortrait(c,sk,w,h){const img=sk.sky,sw=img.width/3,sh=img.height*0.8,k=Math.max(w/sw,h/sh);
@@ -1626,8 +1629,9 @@ function drawMinion(c,kind,frame,feetY,bodyH,face){const m=MINI[kind];if(!m)retu
 
 /* ---------- 무기 아이템 그림 (무기고 아이콘 · 날아가는 투사체) ---------- */
 function iconURL(k){if(!ITEMS)return null;if(ITEMS.urls[k]!==undefined)return ITEMS.urls[k];const alt={runpenguin:'penguinWalk'}[k];const src=ITEMS.info.icons[k]?ITEMS.icons:ITEMS.proj,r=ITEMS.info.icons[k]||ITEMS.info.proj[alt||k];if(!r)return ITEMS.urls[k]=null;
-  const c=document.createElement('canvas');c.width=r[2];c.height=r[3];c.getContext('2d').drawImage(src,r[0],r[1],r[2],r[3],0,0,r[2],r[3]);
-  try{return ITEMS.urls[k]=c.toDataURL()}catch(e){return ITEMS.urls[k]=null}}
+  /* 저사양 태블릿: 캔버스를 하나만 돌려 쓰고, 그림이 제대로 안 만들어지면(메모리 부족) 그림 대신 글자를 보여 줘요 */
+  try{const c=iconURL.cv||(iconURL.cv=document.createElement('canvas'));c.width=r[2];c.height=r[3];const g=c.getContext('2d');g.clearRect(0,0,r[2],r[3]);g.drawImage(src,r[0],r[1],r[2],r[3],0,0,r[2],r[3]);
+    const u=c.toDataURL('image/png');c.width=c.height=1;return ITEMS.urls[k]=u&&u.length>200?u:null}catch(e){return ITEMS.urls[k]=null}}
 const icoHTML=(k,fb,cls)=>{const u=iconURL(k);return u?`<img class="${cls||'wimg'}" src="${u}" alt="">`:esc(fb||'')};
 function drawItem(c,k,h,flip){if(!ITEMS)return false;const r=ITEMS.info.proj[k];if(!r)return false;const w=h*r[2]/r[3];
   if(flip)c.scale(1,-1);c.drawImage(ITEMS.proj,r[0],r[1],r[2],r[3],-w/2,-h/2,w,h);return true}
@@ -1865,11 +1869,14 @@ function nextTurn(){
   cam.free=0;u.vx=0;GS.gmul=1;GS.laser=false;GS.remote=null;GS.units.forEach(v=>{v.fast=false;v.jetOn=false;v.pose=null});chPose(u,'turn',1.1,0,3);voice(u.kind,'turn');
   if(u.human){if(GS.ammo[0][GS.weapon]<=0)GS.weapon='rocket';banner(u.name+' 차례!',u.chained?'쇠사슬에 묶였어요 (이동↓)':'바람 '+windLabel());SFX.jingle()}
   else{banner(u.name+' 차례',u.team===0?'루돌프가 스스로 싸워요 (AI)':'나이트메어가 노리고 있어요…');
-    setTimeout(()=>{if(GS.cur!==u||GS.phase!=='aim')return;try{GS.ai=aiPlan(u)}catch(e){console.warn(e);GS.ai=null}if(!GS.ai)toSettle()},40)}
+    setTimeout(()=>{if(GS.cur!==u||GS.phase!=='aim')return;try{GS.ai=aiPlan(u)}catch(e){console.warn(e);GS.ai=null}if(!GS.ai)toSettle()},GS.aiDelay!=null?GS.aiDelay:40)}
+  if(GS.aiLog)GS.turnRec={lv:GS.free?GS.free.diff:-1,team:u.team,kind:u.kind,boss:!!u.boss,t0:GS.time,key:null,onRope:0,rope:0,walk:0,foeDmg:0,allyDmg:0,kills:0,selfDrown:0,allyDead:0,wind:+GS.wind.toFixed(2)};
   updateWeaponChip();refreshHud();renderOrder();
 }
 function endTurnCleanup(){GS.units.forEach(v=>{if(v.team===GS.team&&v.chained>0)v.chained--})}
-function finishTurn(){endTurnCleanup();nextTurn()}
+function finishTurn(){aiLogEnd();endTurnCleanup();nextTurn()}
+/* AI 학습용 기록 (자체 대전 시뮬레이션에서만 켜져요) */
+function aiLogEnd(){const R=GS.turnRec;if(!R||!GS.aiLog)return;R.dur=GS.time-R.t0;GS.aiLog.push(R);GS.turnRec=null}
 /* 판 시작 안내: 캐릭터를 한 명씩 비춰 주며 어디 있는지 알려 줘요 (화면을 누르면 건너뛰기) */
 function startTour(then){const L=[...GS.units.filter(u=>u.team===0),...GS.units.filter(u=>u.team===1&&u.boss),...GS.units.filter(u=>u.team===1&&!u.boss)].filter(u=>u.alive);
   if(L.length<2){then();return}GS.tour={list:L,i:0,t:0,then};GS.phase='tour';banner('수호대 위치 확인!','한 명씩 보여 줄게요 · 화면을 누르면 건너뛰어요');
@@ -1887,7 +1894,7 @@ function forceCalm(){ // 어떤 이유로든 멈추지 않을 때 강제로 정�
   GS.projs=[];GS.fires=[];GS.events=[];GS.sleigh=null;GS.mines.forEach(m=>{m.walkT=0;m.trig=-1;m.rest=true});
   GS.units.forEach(v=>{v.vx=0;v.vy=0;v.punch=0;v.rope=null;v.ground=true})}
 function resolveDeaths(){let any=false;for(const u of GS.units)if(u.alive&&u.hp<=0){any=true;killUnit(u)}return any}
-function killUnit(u,drowned){voice(u.kind,'down');koSfx(drowned);u.alive=false;u.rope=null;u.hp=0;
+function killUnit(u,drowned){if(GS.turnRec&&GS.cur){if(u.team!==GS.cur.team){GS.turnRec.kills++;if(drowned)GS.turnRec.foeDmg+=u.hp}else{GS.turnRec.allyDead++;GS.turnRec.allyDmg+=u.hp;if(u===GS.cur&&drowned)GS.turnRec.selfDrown++}}voice(u.kind,'down');koSfx(drowned);u.alive=false;u.rope=null;u.hp=0;
   if(!drowned&&u.boss&&chHas(u.kind,'die')&&Number.isFinite(u.x+u.y))GS.parts.push({type:'chdie',x:u.x,y:u.y+u.r+1,kind:u.kind,face:u.face,h:u.r*3.7,life:1.8,max:1.8});
   if(drowned)fxAt('splashfx',clamp(u.x,0,W),WATER-34,120,1);else if(!(u.boss&&chHas(u.kind,'die'))){if(FX.poof)fxAt('poof',u.x,u.y-u.r*1.6,u.r*5.5,1.3);else fxAt('smokefx',u.x,u.y-u.r,u.r*4,0.9)}
   if(drowned&&chHas(u.kind,'drown'))GS.parts.push({type:'chdrown',x:clamp(u.x,0,W),y:WATER,kind:u.kind,face:u.face,h:u.r*3.2,life:1.6,max:1.6});
@@ -1985,7 +1992,7 @@ function hitFx(u,d){const big=d>=30,n=8+Math.min(18,d/2|0);fxAt('hitring',u.x,u.
   /* 카메라: 맞은 캐릭터 쪽으로 잠깐 다가가며 흔들기(세게 맞을수록 크게) */
   cam.hit={x:u.x,y:u.y-30,t:big?1.1:0.7};cam.shake=Math.min(26,cam.shake+4+d*0.35);cam.kick=Math.min(0.2,cam.kick+0.02+d*0.0025);
   GS.hitstop=Math.max(GS.hitstop,big?0.1:0.04);if(big)addText(u.x,u.y-u.r-34,pick(['크리티컬!','아야야!','쿵!']),'#ff6a6a',1,22)}
-function damageUnit(u,d){if(!u.alive||d<=0)return;u.hp=Math.max(0,u.hp-d);u.hurt=0.6;hitFx(u,d);
+function damageUnit(u,d){if(!u.alive||d<=0)return;if(GS.turnRec&&GS.cur){if(u.team!==GS.cur.team)GS.turnRec.foeDmg+=Math.min(d,u.hp);else GS.turnRec.allyDmg+=Math.min(d,u.hp)}u.hp=Math.max(0,u.hp-d);u.hurt=0.6;hitFx(u,d);
   addText(u.x,u.y-u.r-14,'-'+d,'#fff',1.1,d>=30?26:18);GS.texts[GS.texts.length-1].pop=d>=30?'big':'small';
   u.say=u.team?pick(SAY.enemy):pick(SAY[u.kind]||SAY.santa);u.sayT=1.5;hitSfx(u.kind,d);voice.d=d;voice(u.kind,'hurt');
   if(u===GS.cur&&GS.phase==='aim')toSettle()}
@@ -2148,7 +2155,7 @@ function stepMine(m,dt){
 function doFire(u,key,power,tgt){
   const a=aimVec(u),v=140+power*640,sx=u.x+a.x*(u.r+5),sy=u.y+a.y*(u.r+5);
   tgt=tgt||{x:u.x+u.face*200,y:u.y};
-  const dmul=u.team===1&&!u.boss?0.8:1;let ends=true;if(TUT.on&&u.human){TUT.st.fired[key]=true;if(key==='rocket'&&TSTEPS[TUT.i].windStep)TUT.st.wShots=(TUT.st.wShots||0)+1}if(key!=='uppercut')chActPose(u,key);wfx(key);
+  const dmul=u.team===1&&!u.boss?0.8:1;let ends=true;if(GS.turnRec){GS.turnRec.key=key;GS.turnRec.onRope=u.rope?1:0}if(TUT.on&&u.human){TUT.st.fired[key]=true;if(key==='rocket'&&TSTEPS[TUT.i].windStep)TUT.st.wShots=(TUT.st.wShots||0)+1}if(key!=='uppercut')chActPose(u,key);wfx(key);
   switch(key){
     case'rocket':case'coal':case'chain':spawnProj(key,sx,sy,a.x*v,a.y*v,u,{dmgMul:dmul});SFX.shoot();break;
     case'ornament':case'bell':case'pumpkinBomb':case'bombGift':spawnProj(key,sx,sy,a.x*v,a.y*v,u,{fuse:key==='ornament'?(u.human?GS.fuse:3):PS[key].fuse,dmgMul:dmul});SFX.throw_();break;
@@ -2197,7 +2204,7 @@ function doFire(u,key,power,tgt){
   if(['rocket','coal','chain','homing','cookie','nutShot','jellybean','iciclebow'].includes(key)){u.vx-=a.x*25;cam.kick=Math.max(cam.kick,0.03)}
   GS.charging=false;GS.power=0;cam.free=0;updateWeaponChip();
   const RETREAT={cracker:4,mistletoe:4,ornament:GS.fuse,ornacluster:GS.fuse,bell:3.4};
-  if(ends){const rt=u.human?(RETREAT[key]||clamp(GS.timer,0,3)):['cracker','mistletoe','windup'].includes(key)?4:0;if(rt&&!u.human){GS.phase='retreat';GS.retreat=rt;GS.aiRet=aiRetreatMove(u)}else /* 사람 차례는 쏜 뒤 남은 시간(최대 3초) 동안 로프로 이동 가능 */if(rt){GS.phase='retreat';GS.retreat=rt;banner('도망쳐요!',Math.ceil(rt)+'초 · 화면을 톡하면 로프로 피할 수 있어요')}else toSettle()} // 공격하면 바로 차례 종료, 놓는 폭탄은 4초 도망
+  if(ends){const rt=u.human?(RETREAT[key]||clamp(GS.timer,0,3)):aiRetreatTime(u,key);if(rt&&!u.human){GS.phase='retreat';GS.retreat=rt;GS.aiRet=aiRetreatPlan(u,key)}else /* 사람 차례는 쏜 뒤 남은 시간(최대 3초) 동안 로프로 이동 가능 */if(rt){GS.phase='retreat';GS.retreat=rt;banner('도망쳐요!',Math.ceil(rt)+'초 · 화면을 톡하면 로프로 피할 수 있어요')}else toSettle()} // 공격하면 바로 차례 종료, 놓는 폭탄은 4초 도망
 }
 function hitscan(u,dmg,kb,off,small){const an=u.aim+(off||0),a={x:Math.cos(an)*u.face,y:-Math.sin(an)};let x=u.x+a.x*(u.r+2),y=u.y+a.y*(u.r+2);const x0=x,y0=y;SFX.shoot();
   for(let d=0;d<720;d+=2){x+=a.x*2;y+=a.y*2;if(y>H||x<0||x>W)break;
@@ -2226,114 +2233,7 @@ function steerTo(p,tx,ty,kk,s0,s1,dt){const dx=tx-p.x,dy=ty-p.y,d=Math.hypot(dx,
 function nearFoe(p,R){let b=null,bd=R;for(const w of GS.units)if(w.alive&&p.owner&&w.team!==p.owner.team){const d=Math.hypot(w.x-p.x,w.y-p.y);if(d<bd){bd=d;b=w}}return b}
 function rayClear(x,y,a,L){const c=Math.cos(a),s=Math.sin(a);for(let d=8;d<L;d+=5){const px=x+c*d,py=y+s*d;if(solid(px,py)||solid(px-s*7,py+c*7)||solid(px+s*7,py-c*7))return false}return true}
 function los(a,b){const d=dist(a,b),n=d/4;for(let i=2;i<n-2;i++){const t=i/n;if(solid(lerp(a.x,b.x,t),lerp(a.y,b.y,t)))return false}return true}
-function simulate(u,key,face,ang,pw){const s=PS[key],ax=Math.cos(ang)*face,ay=-Math.sin(ang),v=140+pw*640;
-  let x=u.x+ax*(u.r+5),y=u.y+ay*(u.r+5),vx=ax*v,vy=ay*v;const dt=1/30;
-  for(let t=0;t<5;t+=dt){vy+=G*dt;vx+=GS.wind*WINDACC*(s.windK||0)*dt;const n=Math.ceil(Math.hypot(vx,vy)*dt/4)+1;
-    if(s.fuse!=null&&t>=s.fuse)return{x,y};
-    for(let i=0;i<n;i++){const ox=x,oy=y;x+=vx*dt/n;y+=vy*dt/n;if(y>WATER||x<-60||x>W+60)return null;
-      if(solid(x,y)){if(s.fuse==null)return{x,y};x=ox;y=oy;const nm=normalAt(x,y),vn=vx*nm.x+vy*nm.y;
-        if(vn<0){const fr=s.roll?0.995:0.8;vx=(vx-vn*nm.x)*fr-vn*nm.x*s.bounce;vy=(vy-vn*nm.y)*fr-vn*nm.y*s.bounce}break}}
-    if(t>0.2&&s.fuse==null)for(const o of GS.units)if(o.alive&&o!==u&&Math.abs(o.x-x)<o.r+3&&Math.abs(o.y-y)<o.r+3)return{x,y}}
-  return s.fuse!=null?{x,y}:null}
-function aiSearch(u,key,tg){let best=null;
-  for(const face of[-1,1])for(let deg=-25;deg<=85;deg+=5)for(let pw=0.25;pw<=1.001;pw+=0.0625){
-    const pt=simulate(u,key,face,deg*Math.PI/180,pw);if(!pt)continue;const d=Math.hypot(pt.x-tg.x,pt.y-tg.y);
-    if(Math.hypot(pt.x-u.x,pt.y-u.y)<45)continue;if(!best||d<best.d)best={d,face,ang:deg*Math.PI/180,pw,x:pt.x,y:pt.y}}
-  return best}
-/* AI도 자리를 옮겨요: 맞히기 어려우면(또는 가끔) 걷거나 로프를 타고 이동한 뒤 다시 노려요 */
-/* 경로 찾기: dir 쪽으로 로프(ropeP 확률) 또는 걷기. stopX를 넘지 않고, far 거리까지 */
-function aiRoute(u,dir,ropeP,far,stopX){
-  if(Math.random()<ropeP){for(const deg of[62,52,72,44,80]){const a=deg*Math.PI/180,ax=Math.cos(a)*dir,ay=-Math.sin(a);
-      for(let s=u.r+6;s<380;s+=4){const x=u.x+ax*s,y=u.y+ay*s;if(x<20||x>W-20||y<6)break;
-        if(solid(x,y)){if(y<u.y-50&&s>70)return{mode:'rope',dir,ax:x,ay:y,len:s-4};break}}}}
-  let best=null;for(let s=40;s<=far;s+=20){const x=u.x+dir*s;if(x<40||x>W-40)break;if(stopX!=null&&(x-stopX)*dir>0)break;const sy=surfaceY(x);
-    if(sy>WATER-40||Math.abs(sy-(u.y+u.r))>110)break;best={mode:'walk',dir,tx:x}}
-  return best}
-function aiMoveChoice(u,tg,score){const D=GS.free?DCFG[GS.free.diff]:null,mp=D?D.move:0.35;
-  if(u.chained||!u.ground||u.rope)return null;if(!((score<18&&mp>0)||Math.random()<mp))return null;GS.aiMoves=(GS.aiMoves||0)+1;
-  const d=tg.x-u.x;let dir=Math.sign(d)||1;if(Math.abs(d)<110)dir=-dir;
-  return aiRoute(u,dir,tg.y<u.y-50?1:(D&&D.rope?D.rope:0.5),240)}
-/* 어려움 이상: 적 코앞까지 다가가 폭탄을 설치해요 (썰매화가 있으면 신고 빨리) */
-function aiApproach(u,tg,D){if(u.chained||!u.ground||u.rope)return null;const dir=Math.sign(tg.x-u.x)||1;
-  const mv=aiRoute(u,dir,0,460,tg.x-dir*(tg.r+u.r+4));if(!mv)return null;
-  if(mv.mode==='walk'&&Math.abs(mv.tx-u.x)<40)return null;
-  GS.aiMoves=(GS.aiMoves||0)+1;mv.lim=6;mv.plant=1;
-  const pool=GS.ammo[u.team];if(mv.mode==='walk'&&Math.abs(mv.tx-u.x)>160&&pool.fastwalk>0&&!u.fast){pool.fastwalk--;u.fast=true;addText(u.x,u.y-30,'슝슝!','#fff');SFX.jingle()}
-  return mv}
-/* 폭탄을 놓은 AI는 반대쪽으로 도망가요 (로프 또는 걷기) */
-function aiRetreatMove(u){const D=GS.free?DCFG[GS.free.diff]:null,dir=-u.face||1;
-  let mv=aiRoute(u,dir,0,300);if(!mv||Math.abs(mv.tx-u.x)<120)mv=aiRoute(u,dir,1,300)||mv||aiRoute(u,-dir,1,220)||{mode:'walk',dir,tx:clamp(u.x+dir*240,40,W-40)};if(mv.mode==='walk')u.fast=true;mv.ret=1;mv.lim=4;mv.lim=3.5;return{move:mv,t:0,think:0.05}}
-function aiMoveStep(u,p,dt){const m=p.move;p.t+=dt;GS.aiIntent=0;if(m.fin)return;if(p.t<p.think){u.face=m.dir;return}
-  const D=GS.free?DCFG[GS.free.diff]:null;
-  const done=()=>{GS.aiIntent=0;if(m.ret){m.fin=1;return}let np=null;try{np=aiPlan(u,m.plant||(GS.aiMoves||0)>=(D&&D.moves||1))}catch(e){console.warn(e)}GS.ai=np;if(!np)toSettle()};
-  if(m.mode==='walk'){GS.aiIntent=Math.abs(u.x-m.tx)>8?m.dir:0;
-    m.st=(m.st||0)+dt;if(u.ground&&Math.abs(u.x-(m.lx??u.x))<0.4)m.stk=(m.stk||0)+dt;else m.stk=0;m.lx=u.x;
-    if(m.stk>0.35&&u.ground){voice(u.kind,'jump');u.vy=-280;u.vx=m.dir*120;u.ground=false;m.stk=0;m.jumps=(m.jumps||0)+1}
-    if((!GS.aiIntent&&u.ground)||m.st>(m.lim||3.2)||m.jumps>2)done();return}
-  if(!m.ph){u.face=m.dir;u.aim=1;if(solid(m.ax,m.ay)){u.rope={ax:m.ax,ay:m.ay,len:m.len};u.ground=false;SFX.rope();SFX2.ropeHit();sparkle(m.ax,m.ay,'#ffd34f')}m.ph=u.rope?1:2;m.rt=0;return}
-  m.rt+=dt;
-  if(m.ph===1){if(!u.rope){m.ph=2;return}GS.aiIntent=m.dir;u.rope.len=Math.max(30,u.rope.len-40*dt);
-    if(!m.ret&&D&&D.hangAtk&&m.rt>0.9&&Math.random()<0.6*D.hangAtk*dt*4){GS.aiIntent=0;GS.aiMoves=99;done();return}  // 매달린 채로 공격 준비
-    if((m.rt>0.8&&u.vx*m.dir>90&&u.vy<40)||m.rt>2.2){u.rope=null;u.vy-=60;m.ph=2;m.rt=0}return}
-  if(u.ground&&m.rt>0.25||m.rt>4)done()}
-function aiPlan(u,noMove){const F=GS.free,D=F?DCFG[F.diff]:null,ks=F?stageOfKind(u.kind):-1,st=STAGES[ks>=0?ks:GS.stage],foes=aliveOf(1-u.team),mates=aliveOf(u.team).filter(v=>v!==u);if(!foes.length)return null;
-  const pool=GS.ammo[u.team],specials=u.team===1?(u.boss?st.weapons:[st.weapons[0]]):[];
-  /* 자유 모드: 난이도마다 쓸 수 있는 아이템이 달라요 (어려움부터는 모든 아이템) */
-  const lim=!D?AI_LIM[GS.stage]:D.lim==='all'?null:D.lim==='basic'?[]:AI_LIM[D.lim];
-  const can=k=>specials.includes(k)||(pool[k]>0&&(D&&D.lim==='basic'?(k==='rocket'||k==='ornament'):(pool[k]>=99||!lim||lim.includes(k))));
-  foes.sort((a,b)=>dist(a,u)-dist(b,u));
-  let opts=[];
-  if(specials.includes('gust')&&!GS.lastGust&&Math.random()<0.3)opts.push({key:'gust',tg:foes[0],score:99});
-  foes.slice(0,2).forEach((tg,ti)=>{const d=dist(u,tg),lo=los(u,tg);
-    if(can('uppercut')&&d<u.r+tg.r+16&&tg.y<u.y+14)opts.push({key:'uppercut',tg,score:32});
-    for(const k of['cookie','nutShot'])if(can(k)&&d<440&&lo)opts.push({key:k,tg,score:(k==='nutShot'?22:24)*1.6*(1-d/900)});
-    if(can('cracker')&&d<(D&&D.plant?110:70))opts.push({key:'cracker',tg,score:D&&D.plant?60:45});
-    if(can('jellybean')&&d<520&&lo)opts.push({key:'jellybean',tg,score:34*(1-d/800)});
-    if(can('iciclebow')&&d<700&&lo)opts.push({key:'iciclebow',tg,score:22+(tg.y>WATER-160?10:0)});
-    if(can('canebat')&&d<u.r+tg.r+24&&Math.abs(tg.y-u.y)<u.r+tg.r)opts.push({key:'canebat',tg,score:34});
-    if(can('mistletoe')&&d<(D&&D.plant?130:90))opts.push({key:'mistletoe',tg,score:D&&D.plant?40:22});
-    if(can('windup')&&d<900)opts.push({key:'windup',tg,score:D&&D.plant?38:24});
-    if(can('wisp'))opts.push({key:'wisp',tg,score:24});
-    const open=skyClear(tg.x,tg.y);
-    if(can('icicle'))opts.push({key:'icicle',tg,score:open?27:2});
-    if(can('homing'))opts.push({key:'homing',tg,score:34*(D&&D.missile?D.missile:1)});
-    if(can('sleigh'))opts.push({key:'sleigh',tg,score:open?36*(D&&D.missile?D.missile:1):3});
-    if(can('stars')&&D&&D.missile&&foes.length===1&&mates.every(m=>Math.abs(m.x-tg.x)>260))opts.push({key:'stars',tg,score:30});
-    if(can('stars')&&foes.length>=2)opts.push({key:'stars',tg,score:24});
-    const charge=ti===0?[...new Set(['rocket','ornament',...specials.filter(k=>EW[k].fire==='charge'),'ornacluster','cupcake','cocoa','bell'])].filter(can):['rocket'].filter(can);
-    for(const k of charge){const b=aiSearch(u,k,tg);if(!b)continue;const s=PS[k],R=s.exR;
-      let sc=s.dmg*clamp(1-b.d/(R+tg.r),0,1)+(s.cluster?6:0);
-      for(const m of[u,...mates])if(Math.hypot(b.x-m.x,b.y-m.y)<R+m.r+8)sc-=45;
-      opts.push({key:k,tg,score:sc,b})}});
-  for(const o of opts){if(o.key==='gust')continue;
-    if(!specials.includes(o.key)&&pool[o.key]<99)o.score*=o.score>=o.tg.hp?1.25:0.7;
-    if(specials.includes(o.key))o.score*=1.15;o.score+=Math.random()*5;
-    if(D&&D.vary){if(o.key===u.lastKey)o.score*=0.55;o.score+=Math.random()*9}}
-  opts.sort((a,b)=>b.score-a.score);
-  let o=opts[0];if(!o||o.score<2)o=opts.find(x=>x.b)||{key:can('rocket')?'rocket':specials[0]||'rocket',tg:foes[0]};
-  const tg=o.tg,err=D?D.err:st.err,ft=fireType(o.key);if(D)u.lastKey=o.key;
-  const plan={key:o.key,tg,t:0,think:D?rnd(D.think*0.8,D.think*1.2):rnd(0.6,1.1),tx:tg.x+randn()*err*70,ty:tg.y};
-  if(ft==='charge'){if(o.key==='homing'){plan.face=Math.sign(tg.x-u.x)||1;plan.ang=1.05;plan.pw=0.5}
-    else if(o.b){plan.face=o.b.face;plan.ang=o.b.ang+randn()*err*0.35;plan.pw=clamp(o.b.pw+randn()*err*0.16,0.15,1)}
-    else{plan.face=Math.sign(tg.x-u.x)||1;plan.ang=0.8;plan.pw=0.6}}
-  else if(['cookie','nutShot','jellybean','iciclebow','canebat'].includes(o.key)){const dx=Math.abs(tg.x-u.x);plan.face=Math.sign(tg.x-u.x)||1;plan.ang=Math.atan2(-(tg.y-u.y),dx)+(o.key==='iciclebow'?dx*0.00035:0)+(o.key==='canebat'?0.6:0)+randn()*err*0.12}
-  else plan.face=Math.sign(tg.x-u.x)||1;
-  if(!noMove&&o.key!=='gust'&&D&&D.plant&&(can('cracker')||can('mistletoe'))&&!['cracker','mistletoe'].includes(o.key)){const f0=foes[0],d0=dist(u,f0);
-    if(d0>90&&d0<480&&Math.abs(f0.y-u.y)<160&&Math.random()<D.plant){const mv=aiApproach(u,f0,D);if(mv)return{move:mv,t:0,think:rnd(0.3,0.6),tg:f0}}}
-  if(!noMove&&o.key!=='gust'){const mv=aiMoveChoice(u,tg,o.score);if(mv)return{move:mv,t:0,think:rnd(0.5,0.9),tg}}
-  GS.lastGust=o.key==='gust';return plan}
-function aiUpdate(u,dt){const p=GS.ai;
-  if(!p){GS.aiWait+=dt;if(GS.aiWait>6)toSettle();return}
-  if(p.move){aiMoveStep(u,p,dt);return}
-  if(u.rope){const k=Math.pow(0.15,dt);u.vx*=k;u.vy*=k}  // 매달려 쏠 때는 흔들림을 줄여 조준
-  p.t+=dt;if(p.face)u.face=p.face;
-  if(p.ang!=null)u.aim=lerp(u.aim,p.ang,Math.min(1,dt*4));
-  if(p.t<p.think)return;
-  if(fireType(p.key)==='charge'){if(!GS.charging){GS.charging=true;GS.power=0}GS.power+=dt*0.9;if(GS.power>=p.pw)doFire(u,p.key,p.pw,{x:p.tx,y:p.ty})}
-  else{doFire(u,p.key,0,{x:p.tx,y:p.ty});
-    if(['nutShot','cookie','iciclebow'].includes(p.key)&&GS.phase==='aim'){p.t=p.think-0.5;const tg=p.tg;
-      if(!tg.alive)toSettle();else p.ang=Math.atan2(-(tg.y-u.y),Math.abs(tg.x-u.x))}}}
-
+/* AI는 d3_ai.js 에 있어요 (AI 2.0) */
 /* ===================== 메인 업데이트 ===================== */
 function update(dt){
   GS.time+=dt;
@@ -2345,7 +2245,7 @@ function update(dt){
       if(!GS.charging&&!GS.remote&&!u.jetOn&&!(u.rope&&ropeReel())){if(keys.up)u.aim=Math.min(1.5,u.aim+1.5*dt);if(keys.down)u.aim=Math.max(-1.5,u.aim-1.5*dt)}
       if(GS.charging){GS.power+=dt*0.85;if(GS.power>=1){GS.power=1;fireUp()}}}
     else if(GS.phase==='aim'){aiUpdate(u,dt);intent=GS.aiIntent||0}
-    else if(GS.phase==='retreat'&&GS.aiRet){aiMoveStep(u,GS.aiRet,dt);intent=GS.aiIntent||0}}
+    else if(GS.phase==='retreat'&&GS.aiRet){aiRetreatStep(u,GS.aiRet,dt);intent=GS.aiIntent||0}}
   for(const v of GS.units)stepUnit(v,dt,v===u?intent:0);
   for(const p of GS.projs)if(!p.dead)stepProj(p,dt);GS.projs=GS.projs.filter(p=>!p.dead);
   for(const m of GS.mines)if(!m.dead)stepMine(m,dt);GS.mines=GS.mines.filter(m=>!m.dead);
@@ -2384,6 +2284,339 @@ function turnOrder(n){const out=[];let t=GS.team;const idx=GS.idx.slice();
   for(let k=0;k<n*3&&out.length<n;k++){t=1-t;const list=GS.units.filter(v=>v.team===t);if(!list.some(v=>v.alive))continue;
     let i=idx[t];do{i=(i+1)%list.length}while(!list[i].alive);idx[t]=i;out.push(list[i])}
   return out}
+
+/* =====================================================================
+   AI 2.0 — 자체 대전 시뮬레이션으로 다듬은 나이트메어 두뇌
+   - 게임과 똑같은 물리로 탄도를 미리 계산해서 "맞을 곳"을 고르고
+   - 걷기 / 로프 (반동 + 공중에서 두 번째 로프) 로 좋은 자리로 옮기고
+   - 어려움부터는 로프에 매달린 채 쏘고, 5초 안에 안전한 곳에 내려앉아요
+   - 생각은 여러 프레임에 나눠서 해서 저사양 태블릿에서도 멈칫하지 않아요
+   ===================================================================== */
+/* 난이도별 성격 (ea·ep = 각도·힘 흔들림, 자체 대전으로 맞춘 값) */
+const AIL=[
+ {ea:0.12,ep:0.08,think:1.6,walk:0,rope:0,chain:0,hang:0,plant:0,spots:0,temp:16,moves:0,robust:0,safe:0.4},
+ {ea:0.035,ep:0.025,think:1.2,walk:200,rope:0,chain:0,hang:0,plant:0,spots:4,temp:9,moves:1,robust:0,safe:0.7},
+ {ea:0.055,ep:0.04,think:1.0,walk:300,rope:1,chain:0,hang:0,plant:0.2,spots:8,temp:5,moves:1,robust:1,safe:0.9},
+ {ea:0.03,ep:0.022,think:0.8,walk:420,rope:1,chain:1,hops:3,beam:5,hang:1,plant:0.4,spots:12,temp:2.5,moves:2,robust:1,safe:1.1},
+ {ea:0.012,ep:0.01,think:0.6,walk:520,rope:1,chain:1,hops:4,beam:7,hang:1,plant:0.5,spots:16,temp:1,moves:2,robust:1,safe:1.3}];
+/* 무기별 보정값: 예측 가치 대비 실제 효과 (자체 대전 기록으로 학습) */
+const AIW={bell:1.01,cupcake:1.05,cocoa:1.8,rocket:1.0,ornacluster:0.3,homing:1.6,sleigh:1.8,coal:0.57,bombGift:0.58,ornament:0.3,pumpkinBomb:0.92,windup:0.4,iciclebow:0.62,icicle:0.87,snowball:0.62,wisp:0.62}; // 2차 학습까지 반영
+const SDT=1/60;
+let AI_DL=0,AI_SPENT=0;const aiBusy=()=>performance.now()>AI_DL;
+function aiLevel(u){if(GS.free)return GS.free.diff;if(u.team===0)return 2;return[1,1,2,2,3][GS.stage]??2}
+function aiStage(u){const ks=GS.free?stageOfKind(u.kind):-1;return STAGES[ks>=0?ks:GS.stage]}
+function aiCan(u){const F=GS.free,D=F?DCFG[F.diff]:null,st=aiStage(u),pool=GS.ammo[u.team];
+  const specials=u.team===1?(u.boss?st.weapons:[st.weapons[0]]):[];
+  const lim=!D?AI_LIM[GS.stage]:D.lim==='all'?null:D.lim==='basic'?[]:AI_LIM[D.lim];
+  const can=k=>specials.includes(k)||(pool[k]>0&&(D&&D.lim==='basic'?(k==='rocket'||k==='ornament'):(pool[k]>=99||!lim||lim.includes(k))));
+  return{can,specials,pool}}
+
+/* ---------- 순수 물리 시뮬레이션 (게임 물리를 그대로 따라 해요, 부작용 없음) ---------- */
+function simShot(x,y,vx,vy,key,owner,dir){const s=PS[key];let t=0,fz=s.fuse!=null?(key==='ornament'||key==='ornacluster'?3:s.fuse):null,size=1,grounded=false;
+  const us=GS.units.filter(o=>o.alive);
+  for(let it=0;it<400;it++){t+=SDT;const sp=Math.hypot(vx,vy);if(sp>1500){vx*=1500/sp;vy*=1500/sp}
+    if(fz!=null){fz-=SDT;if(fz<=0)return{x,y,t,size}}
+    if(s.life&&t>s.life)return{x,y,t,size};
+    vy+=G*gm()*(s.gmul||1)*SDT;vx+=GS.wind*WINDACC*(s.windK||0)*SDT;
+    if(s.roll&&grounded)size=Math.min(2.3,size+SDT*0.45);
+    const n=Math.min(300,Math.ceil(Math.hypot(vx,vy)*SDT/2)+1);
+    for(let i=0;i<n;i++){const ox=x,oy=y;x+=vx*SDT/n;y+=vy*SDT/n;
+      if(y>WATER+8||x<-300||x>W+300)return null;
+      const pr=3*size;let bumped=false;
+      for(const o of us){if(o===owner&&t<0.4)continue;
+        if(Math.hypot(o.x-x,o.y-y)<o.r+pr){if(fz!=null){const nx=x-o.x,ny=y-o.y,l=Math.hypot(nx,ny)||1;x=ox;y=oy;const vn=(vx*nx+vy*ny)/l;if(vn<0){vx-=1.5*vn*nx/l;vy-=1.5*vn*ny/l}bumped=true;break}
+          return{x,y,t,size,hitU:o}}}
+      if(bumped)break;
+      if(solid(x,y)){if(fz!=null){x=ox;y=oy;const nm=normalAt(x,y),vn=vx*nm.x+vy*nm.y;
+          if(vn<0){const tx=vx-vn*nm.x,ty=vy-vn*nm.y,fr=s.roll?0.995:0.8;vx=tx*fr-vn*nm.x*s.bounce;vy=ty*fr-vn*nm.y*s.bounce}
+          if(s.roll){grounded=true;if(Math.abs(vx)<55)vx=(dir||1)*55}if(solid(x,y))y-=2;break}
+        return{x,y,t,size}}}}
+  return fz!=null?{x,y,t,size}:null}
+/* 몸 하나의 움직임 (로프에 매달림 / 공중 / 땅) — stepUnit·ropeStep과 같은 식 */
+function simBodyStep(b,intent,damp){b.vx=clamp(b.vx,-1100,1100);b.vy=clamp(b.vy,-1100,1300);
+  if(b.y<TOPY+b.r){b.y=TOPY+b.r;if(b.vy<0)b.vy=0}
+  if(damp){const k=Math.pow(0.15,SDT);b.vx*=k;b.vy*=k}
+  if(b.rope){const R=b.rope;b.vy+=G*gm()*SDT;b.vx+=intent*300*SDT;
+    let nx=b.x+b.vx*SDT,ny=b.y+b.vy*SDT;const dx=nx-R.ax,dy=ny-R.ay,d=Math.hypot(dx,dy);
+    if(d>R.len&&d>0.001){nx=R.ax+dx/d*R.len;ny=R.ay+dy/d*R.len;const rx=dx/d,ry=dy/d,vr=b.vx*rx+b.vy*ry;if(vr>0){b.vx-=vr*rx;b.vy-=vr*ry}}
+    if(hitCircle(nx,ny,b.r)){if(!hitCircle(nx,b.y,b.r)){b.x=nx;b.vy*=-0.25}else if(!hitCircle(b.x,ny,b.r)){b.y=ny;b.vx*=-0.25}else{b.vx*=-0.3;b.vy*=-0.3}}else{b.x=nx;b.y=ny}
+    b.vx*=0.999;b.ground=false;return}
+  const grav=(b.ghost?G*0.5:G)*gm(),ice=onIce(b);
+  b.ground=!!(solid(b.x,b.y+b.r+1)||solid(b.x-b.r*0.5,b.y+b.r)||solid(b.x+b.r*0.5,b.y+b.r))||hitCircle(b.x,b.y+1.5,b.r);
+  if(b.ground&&b.vy>=0){b.vx*=ice?Math.pow(0.5,SDT):Math.pow(0.0003,SDT);if(Math.abs(b.vx)<(ice?4:3))b.vx=0}
+  b.vy+=grav*SDT;if(b.ghost)b.vy=Math.min(b.vy,260);
+  const steps=Math.min(400,Math.ceil(Math.max(Math.abs(b.vx),Math.abs(b.vy))*SDT/1.5)+1),sx=b.vx*SDT/steps,sy=b.vy*SDT/steps;
+  for(let s=0;s<steps;s++){
+    if(sx){const nx=b.x+sx;if(!hitCircle(nx,b.y,b.r))b.x=nx;
+      else{let ok=false;if(b.ground||Math.abs(b.vy)<80)for(let c=1;c<=6;c++)if(!hitCircle(nx,b.y-c,b.r)){b.x=nx;b.y-=c;ok=true;break}
+        if(!ok)b.vx=Math.abs(b.vx)>150?-b.vx*0.35:0}}
+    const ny=b.y+sy;
+    if(!hitCircle(b.x,ny,b.r))b.y=ny;
+    else{if(b.vy>0){const imp=b.vy;b.ground=true;if(imp>520&&!b.ghost)b.hurt+=Math.round((imp-520)/9);if(imp>320){b.vy=-imp*0.22;b.vx*=0.6}else b.vy=0}else b.vy=0;break}}
+  if(hitCircle(b.x,b.y,b.r)){let k=0;while(hitCircle(b.x,b.y,b.r)&&k<12){b.y-=1;k++}}}
+const bodyOf=u=>({x:u.x,y:u.y,vx:u.vx,vy:u.vy,r:u.r,ghost:u.ghost,rope:u.rope?{...u.rope}:null,ground:u.ground,hurt:0});
+const bodyWet=b=>b.y>WATER+b.r*0.5||b.x<-80||b.x>W+80;
+/* 로프 광선: 게임의 로프 발사와 같은 방법으로 걸 곳을 찾아요 */
+function ropeRay(x,y,r,dir,ang,maxD){const ax=Math.cos(ang)*dir,ay=-Math.sin(ang);for(let d=r;d<(maxD||430);d+=3){const px=x+ax*d,py=y+ay*d;if(py<0)return null;if(solid(px,py))return{ax:px,ay:py,len:Math.max(22,d-4)}}return null}
+/* 로프 묘기: m={dir,hops:[{a,t,reel,d,hold}]} — 실제 플레이처럼 반동으로 날아가며 공중에서 다음 로프를 걸어요.
+   d = 앞 로프를 놓은 뒤 다음 로프를 걸 때까지의 시간, hold = 마지막 로프에 매달린 채 멈춰서 공격해요.
+   실행기(aiMoveExec)도 프레임마다 똑같이 해서, 시뮬레이션과 실제 움직임이 일치해요. */
+function manFrame(b,m,st){st.rt+=SDT;let intent=0;const H=m.hops;
+  if(st.ph==='wait'&&st.rt-st.rel>=H[st.k].d)st.ph='att';
+  if(st.ph==='att'){const R=ropeRay(b.x,b.y,b.r,m.dir,H[st.k].a);if(!R){if(st.k===0)return'fail';st.ph='fly';st.k=H.length}else{b.rope=R;b.ground=false;st.ph='rope';st.t0=st.rt;st.n=(st.n||0)+1}}
+  if(st.ph==='rope'){const hp=H[st.k];
+    if(!b.rope){st.ph='fly';st.k=H.length}
+    else if(hp.hold){st.hang=(st.hang||0)+SDT;return 0}
+    else if(st.rt-st.t0>=hp.t){b.rope=null;b.vy-=60;st.k++;st.ph=st.k<H.length?'wait':'fly';st.rel=st.rt}
+    else{intent=m.dir;if(hp.reel)b.rope.len=Math.max(30,b.rope.len-hp.reel*SDT)}}
+  return intent}
+/* 끝까지 시뮬레이션: 착지(또는 매달려 멈춤) 위치·시간. upto=마지막 로프를 놓고 이만큼 더 날아간 상태에서 멈춰요(탐색용) */
+function simMan(u,m,maxT,upto){const b=bodyOf(u);b.rope=null;const st={rt:0,ph:'att',k:0};let still=0;
+  for(let i=0;i<(maxT||6)/SDT;i++){const it=manFrame(b,m,st);if(it==='fail')return null;simBodyStep(b,it,!!st.hang);if(bodyWet(b))return null;
+    if(st.hang&&st.hang>1.05)return{x:b.x,y:b.y,t:st.rt,hurt:b.hurt,hang:1,body:{...b,rope:{...b.rope}}};
+    if(upto!=null&&st.ph==='fly'&&st.rt-st.rel>=upto&&!b.ground)return{x:b.x,y:b.y,t:st.rt,air:1,vx:b.vx,vy:b.vy,hurt:b.hurt};
+    if(st.ph==='fly'&&b.ground&&Math.abs(b.vy)<1&&Math.abs(b.vx)<4){if(++still>=3)return{x:b.x,y:b.y,t:st.rt,hurt:b.hurt}}else still=0}
+  return null}
+/* 매달린 상태에서 손을 놓고(또는 흔들고) 내려앉기 */
+function simDrop(b0,pump,dir,maxT){const b={...b0,rope:b0.rope?{...b0.rope}:null};let t=0,still=0;
+  for(let i=0;i<(maxT||6)/SDT;i++){t+=SDT;let it=0;if(b.rope){if(t>=pump){b.rope=null;b.vy-=60}else it=dir}
+    simBodyStep(b,it);if(bodyWet(b))return null;
+    if(!b.rope&&b.ground&&Math.abs(b.vy)<1&&Math.abs(b.vx)<4){if(++still>=3)return{x:b.x,y:b.y,t,hurt:b.hurt}}else still=0}
+  return null}
+/* 고드름 화살: 게임과 같은 식으로 날려 보고 과녁에 꽂히는 각도 구간의 한가운데를 골라요 */
+function simArrow(u,sp,face,ang){const s=PS.arrow;let x=sp.x+Math.cos(ang)*face*(u.r+5),y=sp.y-Math.sin(ang)*(u.r+5),vx=Math.cos(ang)*face*900,vy=-Math.sin(ang)*900,t=0;
+  for(let it=0;it<240;it++){t+=SDT;vy+=G*gm()*(s.gmul||1)*SDT;vx+=GS.wind*WINDACC*(s.windK||0)*SDT;const n=Math.min(300,Math.ceil(Math.hypot(vx,vy)*SDT/2)+1);
+    for(let i=0;i<n;i++){x+=vx*SDT/n;y+=vy*SDT/n;if(y>WATER+8||x<-300||x>W+300)return null;
+      for(const o of GS.units){if(!o.alive||(o===u&&t<0.3))continue;if(Math.hypot(o.x-x,o.y-y)<o.r+2)return o}
+      if(solid(x,y))return null}}return null}
+function arrowAim(u,sp,tg){const face=Math.sign(tg.x-sp.x)||1;let run=[],best=null;
+  for(let a=-0.7;a<=1.3;a+=0.016){const h=simArrow(u,sp,face,a);if(h===tg)run.push(a);else{if(run.length&&(!best||run.length>best.length))best=run;run=[]}}
+  if(run.length&&(!best||run.length>best.length))best=run;return best&&best.length>=2?{face,ang:best[best.length>>1],w:best.length}:null}
+/* 폭발에 밀려 물에 빠지거나 맵 밖으로 나가는지 */
+function kbFalls(o,pt,kb,f){const d=Math.hypot(o.x-pt.x,o.y-pt.y),nx=d>0.5?(o.x-pt.x)/d:0,ny=d>0.5?(o.y-pt.y)/d:-1;
+  const b={x:o.x,y:o.y,vx:o.vx+nx*kb,vy:o.vy+ny*kb-140*f,r:o.r,ghost:o.ghost,rope:null,ground:false,hurt:0};
+  for(let i=0;i<240;i++){simBodyStep(b,0);if(bodyWet(b))return true;if(b.ground&&Math.abs(b.vy)<1&&Math.abs(b.vx)<4)return false}return false}
+
+/* ---------- 가치 계산 ---------- */
+/* 폭발 한 번의 가치: 적 피해 + 쓰러뜨림 + 물에 빠뜨림 − 우리 편 피해 (나 자신은 더 크게) */
+function blastValue(u,key,pt,sp){const s=PS[key],gs=pt.size>1?0.6+pt.size*0.4:1,R=s.exR*gs,dm=s.dmg*gs*(u.team===1&&!u.boss?0.8:1);let v=0,hit=0;
+  for(const o of GS.units){if(!o.alive)continue;const ox=o===u?sp.x:o.x,oy=o===u?sp.y:o.y,d=Math.hypot(ox-pt.x,oy-pt.y),reach=R+o.r;if(d>=reach)continue;
+    const f=1-d/reach,dmg=dm*(0.35+0.65*f),kb=s.kb*(0.35+0.65*f),lethal=dmg>=o.hp,fall=!lethal&&kb>180&&kbFalls(o===u?{...o,x:ox,y:oy}:o,pt,kb,f);
+    if(o.team!==u.team){v+=Math.min(dmg,o.hp)+(lethal||fall?28+(o.boss?14:0)+(fall?o.hp*0.8:0):0);hit++}
+    else{const k=o===u?(u.rope||sp.hang||sp.kind==='hang'?3.4:2.4):1.7;v-=k*Math.min(dmg,o.hp)+(lethal||fall?(o===u?160:100):0)}}
+  if(s.cluster){const c=s.cluster,cs=PS[c.k];for(const o of GS.units){if(!o.alive)continue;const d=Math.hypot(o.x-pt.x,o.y-pt.y);if(d>R+110)continue;
+      const e=cs.dmg*c.n*0.16*(1-d/(R+130));if(o.team!==u.team)v+=e;else v-=1.5*e}}
+  return{v:v*(AIW[key]||1),hit}}
+/* 자리의 안전도: 물가·낭떠러지·불·지뢰 근처를 피해요 */
+function spotSafety(u,x,y){let s=0;const gy=y+u.r;
+  for(const dx of[-40,-20,20,40]){const sy=surfaceY(clamp(x+dx,0,W-1));if(sy>WATER-30)s-=8;else if(sy-gy>70)s-=3}
+  if(x<70||x>W-70)s-=10;
+  for(const m of GS.mines)if(Math.hypot(m.x-x,m.y-y)<90)s-=25;
+  if(GS.fires)for(const f of GS.fires)if(Math.abs(f.x-x)<f.r+16&&Math.abs(f.y-gy)<24)s-=14;
+  for(const o of GS.units)if(o.alive&&o.team!==u.team){const d=Math.hypot(o.x-x,o.y-y);if(d<70)s-=6}
+  return s}
+
+/* ---------- 한 자리에서 쏠 수 있는 가장 좋은 공격 찾기 ---------- */
+const BALLISTIC=['rocket','ornament','ornacluster','cupcake','cocoa','bell','pumpkinBomb','coal','bombGift','chain','snowball'];
+function* shotSearch(u,sp,L,coarse,only){const{can}=aiCan(u);let keys=BALLISTIC.filter(can);if(only)keys=keys.filter(k=>only.includes(k));const out=[];
+  const foes=aliveOf(1-u.team),faces=[...new Set(foes.map(f=>Math.sign(f.x-sp.x)||1))];
+  /* 큰 한 방이 기대되는 무기부터, 어차피 못 이기는 무기는 건너뛰어요 */
+  const ub=k=>(PS[k].dmg+30+(PS[k].cluster?PS[k].cluster.n*4:0))*(AIW[k]||1);keys.sort((a,b)=>ub(b)-ub(a));
+  const da=(coarse?9:8)*Math.PI/180,dp=coarse?0.11:0.1;let n=0,bestV=0;
+  const shoot=(key,face,ang,pw)=>{const ax=Math.cos(ang)*face,ay=-Math.sin(ang),x0=sp.x+ax*(u.r+5),y0=sp.y+ay*(u.r+5);if(solid(x0,y0))return null;const v=140+pw*640;return simShot(x0,y0,ax*v,ay*v,key,u,face)};
+  for(const key of keys){if(ub(key)<bestV*0.75)continue;let top=[];
+    for(const face of faces)for(let ang=-0.45;ang<=1.5;ang+=da)for(let pw=0.12;pw<=1.001;pw+=dp){const pt=shoot(key,face,ang,pw);if(++n%25===0&&aiBusy())yield;if(!pt)continue;
+      const b=blastValue(u,key,pt,sp);if(b.v>0)top.push({key,face,ang,pw,v:b.v,hit:b.hit,pt})}
+    top.sort((a,b)=>b.v-a.v);top=top.slice(0,coarse?2:5);if(!top.length)continue;
+    /* 좋은 후보 주변을 더 촘촘하게 */
+    const ref=[];for(const c of top)for(let i=-2;i<=2;i++)for(let j=-2;j<=2;j++){if(!i&&!j){ref.push(c);continue}const ang=c.ang+i*da/4,pw=clamp(c.pw+j*dp/4,0.05,1),pt=shoot(key,c.face,ang,pw);if(++n%25===0&&aiBusy())yield;if(!pt)continue;
+      const b=blastValue(u,key,pt,sp);ref.push({key,face:c.face,ang,pw,v:b.v,hit:b.hit,pt})}
+    ref.sort((a,b)=>b.v-a.v);
+    /* 튼튼한 조준: 자기 실력만큼 흔들려도 여전히 좋은 샷을 골라요 */
+    if(!coarse&&L.robust){let best=null;for(const c of ref.slice(0,4)){let sum=0;const K=6;
+        for(let k=0;k<K;k++){const a=c.ang+(k%2?1:-1)*L.ea*(0.5+(k>>1)*0.5),p=clamp(c.pw+(k%3-1)*L.ep*0.8,0.05,1),pt=shoot(key,c.face,a,p);sum+=pt?blastValue(u,key,pt,sp).v:-10;if(++n%25===0&&aiBusy())yield}
+        c.rv=0.45*c.v+0.55*sum/K;if(!best||c.rv>best.rv)best=c}
+      out.push({...best,v:best.rv})}
+    else out.push(ref[0]);
+    bestV=Math.max(bestV,out[out.length-1].v)}
+  return out}
+/* 탄도가 아닌 공격들 (직사·근접·설치·특수) */
+function otherOptions(u,sp,L,lv,coarse){const{can,specials,pool}=aiCan(u),foes=aliveOf(1-u.team),mates=aliveOf(u.team).filter(v=>v!==u),out=[];
+  const near=foes.slice().sort((a,b)=>Math.hypot(a.x-sp.x,a.y-sp.y)-Math.hypot(b.x-sp.x,b.y-sp.y));const at={x:sp.x,y:sp.y,r:u.r};
+  if(specials.includes('gust')&&!GS.lastGust&&Math.random()<0.25)out.push({key:'gust',tg:near[0],v:20});
+  near.slice(0,2).forEach(tg=>{const d=Math.hypot(tg.x-sp.x,tg.y-sp.y),lo=los(at,tg),face=Math.sign(tg.x-sp.x)||1,ang=Math.atan2(-(tg.y-sp.y),Math.abs(tg.x-sp.x));
+    const fallBonus=(kb)=>coarse?0:kbFalls(tg,{x:sp.x,y:sp.y},kb,0.6)?tg.hp*0.8+20:0;
+    if(can('uppercut')&&d<u.r+tg.r+16&&tg.y<sp.y+14)out.push({key:'uppercut',tg,face,v:30+fallBonus(430)});
+    for(const k of['cookie','nutShot'])if(can(k)&&d<440&&lo)out.push({key:k,tg,face,ang,v:(k==='nutShot'?22:24)*1.7*(1-d/900)+fallBonus(260)*0.5});
+    if(can('jellybean')&&d<520&&lo)out.push({key:'jellybean',tg,face,ang,v:Math.min(tg.hp,40)*(1-d/760)});
+    if(can('iciclebow')&&d<820&&(!coarse||lo)){const A=coarse?{face,ang,w:5}:arrowAim(u,sp,tg);if(A)out.push({key:'iciclebow',tg,face:A.face,ang:A.ang,v:(Math.min(30,tg.hp)+fallBonus(170)*0.8)*Math.min(1,A.w/5)})}
+    if(can('canebat')&&d<u.r+tg.r+24&&Math.abs(tg.y-sp.y)<u.r+tg.r)out.push({key:'canebat',tg,face,ang:0.6,v:22+fallBonus(290)});
+    if(can('windup')&&d<900&&!u.rope)out.push({key:'windup',tg,face,v:24});
+    if(can('wisp'))out.push({key:'wisp',tg,face,v:22});
+    const open=skyClear(tg.x,tg.y);
+    if(can('icicle'))out.push({key:'icicle',tg,face,v:open?26:2});
+    if(can('homing'))out.push({key:'homing',tg,face,ang:1.05,pw:0.5,v:(open?36:22)});
+    if(can('sleigh'))out.push({key:'sleigh',tg,face,v:open?34:3});
+    if(can('stars')&&foes.length>=2&&mates.every(m=>Math.abs(m.x-tg.x)>260))out.push({key:'stars',tg,face,v:28});
+    if(can('candy')&&d<900)out.push({key:'candy',tg,face,ang:0.9,pw:0.55,v:18})});
+  for(const o of out)o.v*=AIW[o.key]||1;
+  return out}
+/* 아낄 아이템(수가 적은 것)은 큰 한 방일 때만 써요 */
+function scarcity(u,o){const pool=GS.ammo[u.team],{specials}=aiCan(u);if(specials.includes(o.key))return o.v*1.12;if(pool[o.key]==null||pool[o.key]>=99)return o.v;
+  const tg=o.tg||(o.pt&&nearestFoe(u,o.pt));return o.v*(tg&&o.v>=tg.hp?1.2:0.82)}
+const nearestFoe=(u,p)=>aliveOf(1-u.team).sort((a,b)=>Math.hypot(a.x-p.x,a.y-p.y)-Math.hypot(b.x-p.x,b.y-p.y))[0];
+function* bestAttack(u,sp,L,lv,coarse,only){const bal=yield* shotSearch(u,sp,L,coarse,only);const all=[...bal,...otherOptions(u,sp,L,lv,coarse)];
+  for(const o of all)o.s=scarcity(u,o)+(o.key===u.lastKey?-6:0);all.sort((a,b)=>b.s-a.s);return all}
+
+/* ---------- 옮겨 갈 자리 후보: 걷기 / 로프 묘기 / 매달리기 ---------- */
+function walkSpots(u,L){const out=[];if(!L.walk||!u.ground||u.chained)return out;
+  for(const dir of[-1,1]){let py=u.y+u.r,lastX=u.x;for(let s=20;s<=L.walk;s+=20){const x=u.x+dir*s;if(x<50||x>W-50)break;const sy=surfaceY(x|0);
+      if(sy>WATER-30||sy-py>34||py-sy>30)break;py=sy;lastX=x;if(s%40===0)out.push({kind:'walk',dir,tx:x,x,y:sy-u.r-1,t:s/74})}}
+  return out}
+/* 로프 여행: 사람이 하듯 적 가까이(옆·위)로 로프를 여러 번 이어 날아가요. 빔 탐색으로 목표에 가까워지는 길만 남겨요 */
+function* ropeSpots(u,L,goals){const out=[];if(!L.rope||u.chained||!u.ground)return out;let n=0;
+  const foes=aliveOf(1-u.team).sort((a,b)=>a.hp-b.hp);
+  const G=goals||foes.slice(0,2).flatMap(f=>[{x:f.x-150,y:f.y-70},{x:f.x+150,y:f.y-70},{x:f.x,y:f.y-170}]);
+  const hd=p=>Math.min(...G.map(g=>Math.hypot(p.x-g.x,p.y-g.y)));
+  const maxHops=L.chain?(L.hops||3):1,B=L.beam||6,T1=[0.45,0.8,1.2,1.6],A1=[40,52,64,76,86],A2=[42,58,72,86];
+  const add=(m,r)=>{if(!r)return;if(r.hang){out.push({kind:'rope',m,x:r.x,y:r.y,t:r.t+0.1,hurt:r.hurt,hang:1,body:r.body,hops:m.hops.length})}
+    else if(Math.hypot(r.x-u.x,r.y-u.y)>50)out.push({kind:'rope',m,x:r.x,y:r.y,t:r.t,hurt:r.hurt,hops:m.hops.length})};
+  let frontier=[];
+  for(const dir of[-1,1])for(const deg of A1){const a=deg*Math.PI/180;if(!ropeRay(u.x,u.y,u.r,dir,a))continue;
+    for(const reel of[0,140])for(const t of T1){const m={dir,hops:[{a,t,reel}]};
+      add(m,simMan(u,m,5.5));
+      if(L.chain){const pr=simMan(u,m,4,0.18);if(pr&&pr.air)frontier.push({m,h:hd(pr)-pr.y*0.05})}
+      if(++n%5===0&&aiBusy())yield}}
+  for(let depth=2;depth<=maxHops&&frontier.length;depth++){frontier.sort((a,b)=>a.h-b.h);frontier=frontier.slice(0,B);const next=[];
+    for(const f of frontier){
+      /* 마지막 로프에 매달려 멈추기 (매달려 쏘기) */
+      if(L.hang){for(const deg of A2){const m={dir:f.m.dir,hops:[...f.m.hops.slice(0,-1),{...f.m.hops[f.m.hops.length-1]},{a:deg*Math.PI/180,d:0.18,hold:1}]};add(m,simMan(u,m,6));if(++n%5===0&&aiBusy())yield}}
+      for(const deg of A2)for(const t of[0.5,0.9,1.3])for(const reel of[0,140]){const m={dir:f.m.dir,hops:[...f.m.hops,{a:deg*Math.PI/180,d:0.18,t,reel}]};
+        add(m,simMan(u,m,6.5));
+        if(depth<maxHops){const pr=simMan(u,m,5,0.18);if(pr&&pr.air)next.push({m,h:hd(pr)-pr.y*0.05})}
+        if(++n%5===0&&aiBusy())yield}}
+    frontier=next}
+  /* 같은 곳에 닿는 묘기는 가장 빠른 것만 */
+  const best={};for(const s of out){const k=(s.hang?'h':'l')+Math.round(s.x/28)+':'+Math.round(s.y/28);if(!best[k]||best[k].t>s.t)best[k]=s}
+  return Object.values(best).filter(s=>s.t<=7)}
+function* hangSpots(u,L){const out=[];if(!L.hang||u.chained||!u.ground)return out;
+  for(const dir of[-1,1])for(const deg of[58,72,86]){const R=ropeRay(u.x,u.y,u.r,dir,deg*Math.PI/180,330);if(!R||R.ay>u.y-60)continue;
+    for(const short of[0,70]){const b=bodyOf(u);b.rope={...R,len:Math.max(30,R.len-short)};b.ground=false;let ok=true;
+      for(let i=0;i<70;i++){simBodyStep(b,0,true);if(bodyWet(b)){ok=false;break}}
+      if(!ok||b.ground)continue;out.push({kind:'hang',dir,ang:deg*Math.PI/180,short,x:b.x,y:b.y,t:1.4,body:b})}
+    if(aiBusy())yield}
+  return out}
+/* 매달린 몸에서 안전하게 내려앉는 방법 찾기 (5초 안에) */
+function landPlan(u,b,danger,maxT){let best=null;
+  for(const dir of[0,-1,1])for(const pump of(dir?[0.35,0.7,1.05,1.4,1.8]:[0])){const r=simDrop(b,pump,dir||1,maxT||5);if(!r)continue;
+    let s=spotSafety(u,r.x,r.y)-r.t*2-r.hurt*1.5;if(danger)s+=Math.min(60,Math.hypot(r.x-danger.x,r.y-danger.y)-danger.r)*0.6;
+    if(!best||s>best.s)best={dir:dir||1,pump,s,x:r.x,y:r.y,t:r.t}}
+  return best}
+
+/* ---------- 차례 계획 (여러 프레임에 나눠 생각해요) ---------- */
+function* planTurn(u,noMove){const lv=aiLevel(u),L=AIL[lv],foes=aliveOf(1-u.team);if(!foes.length)return null;
+  const here={kind:'stay',x:u.x,y:u.y,t:0};
+  /* 지금 자리에서 */
+  const hint=noMove&&GS.aiHint?GS.aiHint:null;GS.aiHint=null;
+  const atkHere=yield* bestAttack(u,here,L,lv,!noMove&&L.spots>0,hint);
+  const vHere=(atkHere[0]?atkHere[0].s:0)+spotSafety(u,u.x,u.y)*L.safe;
+  /* 자리 옮기기 */
+  if(!noMove&&L.spots&&(GS.aiMoves||0)<L.moves&&!u.chained&&GS.timer>12){
+    let spots=[...walkSpots(u,L),...(yield* ropeSpots(u,L)),...(yield* hangSpots(u,L))];
+    const f0=foes.sort((a,b)=>dist(a,u)-dist(b,u))[0];
+    for(const s of spots){const d=Math.hypot(s.x-f0.x,s.y-f0.y);s.h=spotSafety(u,s.x,s.y)*L.safe+(los({x:s.x,y:s.y,r:u.r},f0)?8:0)+(u.y-s.y)*0.03-Math.abs(d-330)*0.012-s.t*1.5-(s.hurt||0)+Math.random()*4}
+    for(const s of spots){if(s.kind==='hang'||s.hang)s.h+=6;s.h+=(s.hops||0)*1.5}  /* 매달려 쏘기는 높은 곳에서 내려다보며 쏠 수 있어 후보에 더 넣어요 */
+    spots.sort((a,b)=>b.h-a.h);spots=spots.slice(0,L.spots);
+    let best=null;
+    const only=[...new Set(['rocket',...atkHere.filter(a=>BALLISTIC.includes(a.key)).slice(0,2).map(a=>a.key)])];const cap=[0,120,200,280,360][lv],c0=AI_SPENT;
+    for(const s of spots){if(AI_SPENT-c0>cap)break;const atk=yield* bestAttack(u,s,L,lv,true,only);const a0=atk[0];if(!a0)continue;
+      let v=a0.s+spotSafety(u,s.x,s.y)*L.safe-s.t*1.2-(s.hurt||0)*2;
+      if(lv>=3){if(s.kind==='hang'||s.hang)v+=2.5;v+=Math.min(3,(s.hops||1)-1)*1;if(s.hang&&aliveOf(1-u.team).some(f=>Math.hypot(f.x-s.x,f.y-s.y)<260))v+=2.5}  /* 영상 속 사람처럼: 로프를 이어 적 가까이 붙어 매달려 쏘기를 조금 더 좋아해요 */
+      if(s.kind==='hang'||s.hang){const lp=landPlan(u,s.body,a0.pt?{x:a0.pt.x,y:a0.pt.y,r:PS[a0.key]?PS[a0.key].exR+20:40}:null);if(!lp)continue;v+=Math.min(0,lp.s)*0.5}
+      if(!best||v>best.v)best={...s,v,atk:a0}}
+    /* 옮길 만큼 좋아질 때만 움직여요 */
+    if(best&&best.v>vHere+6+(lv<=1?4:0)){GS.aiMoves=(GS.aiMoves||0)+1;GS.aiHint=[...new Set(['rocket',...(BALLISTIC.includes(best.atk.key)?[best.atk.key]:[]),...only])];return{st:'move',spot:best,t:0}}}
+  /* 설치형 폭탄: 적 코앞이면 놓고 도망 */
+  const{can}=aiCan(u);
+  if(!u.rope&&L.plant&&Math.random()<L.plant){const f=foes.find(f=>Math.abs(f.x-u.x)<u.r+f.r+40&&Math.abs(f.y-u.y)<30);
+    if(f&&(can('cracker')||can('mistletoe'))){const key=can('cracker')?'cracker':'mistletoe';return{st:'shot',key,face:Math.sign(f.x-u.x)||1,tg:f,t:0,think:0.4}}}
+  /* 쏠 공격 고르기 (낮은 난이도일수록 덜 똑똑하게 골라요) */
+  let opts=atkHere;
+  if(!noMove&&L.spots>0){/* 거친 탐색이었으면, 좋았던 무기 몇 개만 다시 꼼꼼하게 */const only=[...new Set(['rocket',...atkHere.filter(a=>BALLISTIC.includes(a.key)).slice(0,3).map(a=>a.key)])];opts=yield* bestAttack(u,here,L,lv,false,only)}
+  if(!opts.length)return{st:'shot',key:'rocket',face:Math.sign(foes[0].x-u.x)||1,ang:0.8,pw:0.6,tg:foes[0],t:0,think:0.5};
+  const T=L.temp,top=opts.slice(0,6),ws=top.map(o=>Math.exp((o.s-top[0].s)/T));let r=Math.random()*ws.reduce((a,b)=>a+b,0),o=top[0];
+  for(let i=0;i<top.length;i++){r-=ws[i];if(r<=0){o=top[i];break}}
+  return shotFrom(u,o,L)}
+function shotFrom(u,o,L){const tg=o.tg||(o.pt?nearestFoe(u,o.pt):aliveOf(1-u.team)[0]);u.lastKey=o.key;
+  const p={st:'shot',key:o.key,tg,face:o.face||Math.sign(tg.x-u.x)||1,t:0,think:0.25,tx:tg.x+randn()*L.ea*120,ty:tg.y,pv:o.v};
+  if(o.ang!=null)p.ang=o.ang+randn()*L.ea;if(o.pw!=null)p.pw=clamp(o.pw+randn()*L.ep,0.05,1);
+  if(o.key==='cookie'||o.key==='nutShot'||o.key==='jellybean')p.ang=o.ang+randn()*L.ea*0.5;
+  if(o.key==='iciclebow')p.ang=o.ang+randn()*L.ea*0.3;
+  if(o.key==='sleigh'||o.key==='icicle'||o.key==='wisp'||o.key==='homing'){p.tx=tg.x+randn()*L.ea*90;p.ty=tg.y}
+  return p}
+/* 이름은 그대로: 게임 다른 곳에서 aiPlan(u)를 불러요 */
+function aiPlan(u,noMove){const L=AIL[aiLevel(u)];return{st:'think',gen:planTurn(u,!!noMove),t:0,minT:noMove?0.15:rnd(L.think*0.7,L.think*1.1)}}
+
+/* ---------- 실행기 ---------- */
+function aiUpdate(u,dt){let p=GS.ai;GS.aiIntent=0;
+  if(!p){GS.aiWait+=dt;if(GS.aiWait>6)toSettle();return}
+  p.t+=dt;
+  if(p.st==='think'){if(!p.res){const t0=performance.now();AI_DL=t0+(PERF.lvl===0?4:7);let r;try{r=p.gen.next()}catch(e){console.warn(e);r={done:true,value:null};if(GS.turnRec)GS.turnRec.err=String(e).slice(0,80)}if(r.done)p.res=r.value||{st:'none'};AI_SPENT+=performance.now()-t0;if(GS.turnRec)GS.turnRec.cpu=(GS.turnRec.cpu||0)+performance.now()-t0}
+    if(u.rope){const k=Math.pow(0.15,dt);u.vx*=k;u.vy*=k}
+    if(p.res&&p.t>=p.minT){if(p.res.st==='none'){GS.ai=null;toSettle();return}GS.ai=p.res;p.res.t=0}
+    else{const f=aliveOf(1-u.team)[0];if(f&&!u.rope)u.face=Math.sign(f.x-u.x)||u.face}return}
+  if(p.st==='move'){aiMoveExec(u,p,dt);return}
+  /* 쏘기 */
+  if(u.rope){const k=Math.pow(0.15,dt);u.vx*=k;u.vy*=k}
+  if(p.face)u.face=p.face;
+  if(p.ang!=null)u.aim=lerp(u.aim,p.ang,Math.min(1,dt*5));
+  if(p.t<p.think)return;
+  if(p.ang!=null&&Math.abs(u.aim-p.ang)>0.02&&p.t<p.think+0.6)return;
+  if(fireType(p.key)==='charge'){if(!GS.charging){GS.charging=true;GS.power=0}GS.power+=dt*0.9;if(GS.power>=p.pw){GS.power=p.pw;if(GS.turnRec)GS.turnRec.pv=p.pv;doFire(u,p.key,p.pw,{x:p.tx,y:p.ty})}}
+  else{if(GS.turnRec&&GS.turnRec.pv==null)GS.turnRec.pv=p.pv;doFire(u,p.key,0,{x:p.tx,y:p.ty});
+    if(['nutShot','cookie','iciclebow'].includes(p.key)&&GS.phase==='aim'){p.t=p.think-0.45;const tg=p.tg;if(!tg.alive)toSettle();else if(p.key==='iciclebow'){const A=arrowAim(u,u,tg);if(A){p.face=A.face;p.ang=A.ang}else toSettle()}else p.ang=Math.atan2(-(tg.y-u.y),Math.abs(tg.x-u.x))}}}
+/* 걷기 · 로프 묘기 · 매달리기를 시뮬레이션과 똑같이 실행해요 */
+function aiMoveExec(u,p,dt){const s=p.spot,rec=GS.turnRec;
+  const arrive=()=>{GS.aiIntent=0;if(rec)(rec.mv=rec.mv||[]).push([s.kind+(s.hang?'H':''),Math.round(s.x-u.x),Math.round(s.y-u.y),s.hops||0]);GS.ai=aiPlan(u,(GS.aiMoves||0)>=AIL[aiLevel(u)].moves)};
+  if(s.kind==='walk'){if(rec&&!p.lg){p.lg=1;rec.walk++}
+    const dx=s.tx-u.x;GS.aiIntent=Math.abs(dx)>6?Math.sign(dx):0;
+    if(u.ground&&Math.abs(u.x-(p.lx??u.x))<0.4&&GS.aiIntent)p.stk=(p.stk||0)+dt;else p.stk=0;p.lx=u.x;
+    if(p.stk>0.35&&u.ground){voice(u.kind,'jump');u.vy=-280;u.vx=GS.aiIntent*120;u.ground=false;p.stk=0;p.jumps=(p.jumps||0)+1}
+    if((!GS.aiIntent&&u.ground)||p.t>s.t+2.5||p.jumps>2)arrive();return}
+  if(s.kind==='rope'){if(!p.st2){p.st2={rt:0,ph:'att',k:0};u.face=s.m.dir;u.aim=s.m.hops[0].a}
+    const had=u.rope,it=manFrame(u,s.m,p.st2);if(it==='fail'){arrive();return}
+    if(p.st2.hang){const k=Math.pow(0.15,dt);u.vx*=k;u.vy*=k;if(p.st2.hang>1.05){if(rec)(rec.mv=rec.mv||[]).push(['ropeH',Math.round(s.x-u.x),Math.round(s.y-u.y),s.hops||0]);GS.ai=aiPlan(u,true)}return}
+    if(u.rope&&u.rope!==had){u.ground=false;u.aim=s.m.hops[Math.min(p.st2.k,s.m.hops.length-1)].a;SFX.rope();SFX2.ropeHit();sparkle(u.rope.ax,u.rope.ay,'#ffd34f');if(rec)rec.rope++}
+    if(had&&!u.rope)SFX.click();
+    GS.aiIntent=it;if(p.st2.ph==='fly'&&u.ground&&Math.abs(u.vx)<6&&Math.abs(u.vy)<6)arrive();else if(p.t>8)arrive();return}
+  if(s.kind==='hang'){if(!p.hg){p.hg=1;u.face=s.dir;u.aim=s.ang;const R=ropeRay(u.x,u.y,u.r,s.dir,s.ang,330);if(!R){arrive();return}if(rec)rec.rope++;
+      u.rope={...R,len:Math.max(30,R.len-s.short)};u.ground=false;SFX.rope();SFX2.ropeHit();sparkle(R.ax,R.ay,'#ffd34f')}
+    const k=Math.pow(0.15,dt);u.vx*=k;u.vy*=k;
+    if(!u.rope){arrive();return}
+    if(p.t>1.15)GS.ai=aiPlan(u,true)}}
+/* 쏜 뒤 물러나기: 로프에 매달려 있으면 5초 안에 안전한 곳으로 내려앉고, 폭탄을 놓았으면 멀리 도망가요 */
+function aiRetreatPlan(u,key){const L=AIL[aiLevel(u)],bomb=['cracker','mistletoe','windup'].includes(key);
+  const danger=bomb?{x:u.x,y:u.y,r:(PS[key]?PS[key].exR:60)+30}:null;
+  if(u.rope){const lp=landPlan(u,bodyOf(u),danger,4.8);return{kind:'drop',lp:lp||{dir:u.face,pump:0},t:0}}
+  if(!bomb)return null;
+  /* 걸어서 또는 로프로 멀리 */
+  let best=null;const lv={...L,walk:Math.max(L.walk,260),rope:L.rope,chain:0};
+  for(const s of walkSpots(u,lv)){const d=Math.hypot(s.x-u.x,s.y-u.y);if(s.t/2>3.6)continue;const v=Math.min(d,danger.r+60)+spotSafety(u,s.x,s.y)-s.t;if(!best||v>best.v)best={...s,v}}
+  if(L.rope){const g=ropeSpots(u,{...lv,chain:0},[{x:u.x-260,y:u.y-40},{x:u.x+260,y:u.y-40}]);let r=g.next();AI_DL=performance.now()+30;while(!r.done)r=g.next();
+    for(const s of r.value){if(s.t>3.8)continue;const d=Math.hypot(s.x-u.x,s.y-u.y);const v=Math.min(d,danger.r+60)+spotSafety(u,s.x,s.y)-s.t;if(!best||v>best.v)best={...s,v}}}
+  if(!best)best={kind:'walk',dir:-u.face||1,tx:clamp(u.x-u.face*220,40,W-40),t:3};
+  if(best.kind==='walk')u.fast=true;
+  return{kind:best.kind,spot:best,t:0}}
+function aiRetreatStep(u,p,dt){p.t+=dt;GS.aiIntent=0;
+  if(p.kind==='drop'){const lp=p.lp;if(u.rope){if(p.t>=lp.pump){u.rope=null;u.vy-=60;SFX.click()}else GS.aiIntent=lp.dir}return}
+  if(p.done)return;
+  if(p.kind==='walk'){const dx=p.spot.tx-u.x;GS.aiIntent=Math.abs(dx)>6?Math.sign(dx):0;
+    if(u.ground&&Math.abs(u.x-(p.lx??u.x))<0.4&&GS.aiIntent)p.stk=(p.stk||0)+dt;else p.stk=0;p.lx=u.x;
+    if(p.stk>0.3&&u.ground){u.vy=-280;u.vx=GS.aiIntent*120;u.ground=false;p.stk=0}
+    if(!GS.aiIntent)p.done=1;return}
+  if(p.kind==='rope'){if(!p.st2)p.st2={rt:0,ph:'att',k:0};const it=manFrame(u,p.spot.m,p.st2);if(it==='fail'){p.done=1;return}GS.aiIntent=it;if(p.st2.ph==='fly'&&u.ground)p.done=1}}
+function aiRetreatTime(u,key){if(['cracker','mistletoe','windup'].includes(key))return 4;if(u.rope)return 5;return 0}
+window.__ai={simShot,hangSpots,ropeSpots,walkSpots,landPlan,bestAttack,shotSearch,AIL,AIW,aiLevel,spotSafety,bodyOf,simMan};
 
 /* ===================== 렌더링 ===================== */
 const cv=$('#cv'),ctx=cv.getContext('2d');let dpr=1,VW=800,VH=600,baseZ=1;
@@ -2990,7 +3223,7 @@ $('#bResume').addEventListener('click',()=>{GS.paused=false;closeScr('#sPause')}
 $('#bRetry').addEventListener('click',()=>{closeScr('#sPause');if(TUT.on)startTutorial();else if(GS.free)startFree(GS.free);else startStage(GS.stage)});
 $('#bQuit').addEventListener('click',()=>{GS.paused=false;quitToStages()});
 $('#bPHelp').addEventListener('click',()=>{renderHelp();openScr('#sHelp')});
-function setTxt(q,t,ic){const b=$(q),im=b.querySelector('img.ico');b.textContent=t;if(im){if(ic&&window.__icoUrl)im.src=window.__icoUrl(ic);b.prepend(im)}}
+function setTxt(q,t,ic){const b=$(q),im=b.querySelector('img.ico');b.textContent=t;if(im){const u=ic&&window.__icoUrl?window.__icoUrl(ic):'';if(u)im.src=u;b.prepend(im)}}
 $('#bMusic').addEventListener('click',()=>{save.music=save.music===false;writeSave();setTxt('#bMusic',save.music===false?'음악 켜기':'음악 끄기',save.music===false?'snd_off':'snd_on')});
 $('#bSound').addEventListener('click',()=>{save.sound=!save.sound;writeSave();if(master)master.gain.value=save.sound?0.5:0;setTxt('#bSound',save.sound?'소리 끄기':'소리 켜기',save.sound?'snd_on':'snd_off')});
 function quitToStages(){if(TUT.on){TUT.on=false;GS.tutorial=false;$('#tutBox').classList.remove('on');$$('.tut-hl').forEach(e=>e.classList.remove('tut-hl'))}const wasFree=GS.free;GS.free=null;$('#hud').hidden=true;startDemo();renderStages();if(wasFree)openFree();else go('#sStages')}
@@ -3199,9 +3432,31 @@ addEventListener('resize',()=>setTimeout(fitTitle,30));setInterval(()=>{if($('#s
     $('#tLoadFill').style.width=(p*100).toFixed(0)+'%';$('#tLoadTxt').textContent=p<1?'그림 불러오는 중… '+Math.round(p*100)+'%':'준비 완료!';
     if(p>=1){clearInterval(iv);setTimeout(()=>box.classList.remove('on'),500);setTimeout(fitTitle,550)}},120)})();
 addEventListener('pointerdown',()=>audioInit(),true);addEventListener('keydown',()=>audioInit(),true);
-window.__bgm=()=>[BGM.cur,!!AC,BGM.S&&BGM.S.title];window.__dbg={doFire,airstrike,aiPlan,explode,fxAt,surfaceY,killUnit,TOPY:()=>TOPY,GS:()=>GS,cam:()=>cam};window.__api={openReveal,closeScr,openScr,renderTitle,startFree,openFree,FREE,explode,openCert,go,renderPouch,openCombine,renderStages,startTutorial,openStory,openGuide,TUT,shootRope,solid,surfaceY,openWeapons,openIntro,renderHelp,roomOpen,openRoom,startStage,doFire,PW,STAGES,slotsFor,pieceCode,certCode,decodePiece,openRoom,save,writeSave,renderPouch,go,aiPlan};
+window.__bgm=()=>[BGM.cur,!!AC,BGM.S&&BGM.S.title];window.__dbg={step:n=>{for(let i=0;i<n;i++)update(1/60)},startFree,nextTurn,aliveOf,doFire,airstrike,aiPlan,explode,fxAt,surfaceY,killUnit,TOPY:()=>TOPY,GS:()=>GS,cam:()=>cam};window.__api={openReveal,closeScr,openScr,renderTitle,startFree,openFree,FREE,explode,openCert,go,renderPouch,openCombine,renderStages,startTutorial,openStory,openGuide,TUT,shootRope,solid,surfaceY,openWeapons,openIntro,renderHelp,roomOpen,openRoom,startStage,doFire,PW,STAGES,slotsFor,pieceCode,certCode,decodePiece,openRoom,save,writeSave,renderPouch,go,aiPlan};
 (function(){const sel=document.getElementById('tPerf');if(!sel)return;sel.value=PERF.pick;sel.addEventListener('change',()=>{perfSet(sel.value);const m=document.getElementById('tMsg');if(m)m.textContent='화면 품질: '+sel.options[sel.selectedIndex].text})})();
 window.__PERF=PERF;
+
+/* ===== 태블릿 안정화 =====
+   1) 두 손가락 확대·축소 막기: iPad Safari는 viewport 설정을 무시해서 제스처를 직접 막고, 혹시 확대된 채 멈추면 원래 크기로 되돌려요.
+   2) 그림 깨짐(파란 물음표) 막기: 그림을 못 불러오면 한 번 다시 받아 보고, 그래도 안 되면 깨진 표시 대신 숨겨요.
+   3) 캔버스에 덜 불러온/깨진 그림을 그리려 할 때 오류로 게임이 멈추지 않게 해요. */
+(function(){
+  const stop=e=>{if(e.cancelable)e.preventDefault()};
+  ['gesturestart','gesturechange','gestureend'].forEach(t=>document.addEventListener(t,stop,{passive:false}));
+  document.addEventListener('touchmove',e=>{if(e.touches&&e.touches.length>1||(e.scale&&e.scale!==1))stop(e)},{passive:false});
+  document.addEventListener('wheel',e=>{if(e.ctrlKey)stop(e)},{passive:false});
+  document.addEventListener('dblclick',stop,{passive:false});
+  const meta=document.querySelector('meta[name=viewport]'),vv=window.visualViewport;
+  if(meta&&vv){const base=meta.getAttribute('content');let busy=false;
+    const fix=()=>{if(busy||vv.scale<=1.01)return;busy=true;meta.setAttribute('content',base.replace('initial-scale=1','initial-scale=0.9999'));setTimeout(()=>{meta.setAttribute('content',base);window.scrollTo(0,0);busy=false},60)};
+    vv.addEventListener('resize',fix);setInterval(fix,1500)}
+  document.addEventListener('error',e=>{const im=e.target;if(!im||im.tagName!=='IMG')return;
+    if(!im.dataset.retry&&im.src&&!/^data:,?$/.test(im.src)){im.dataset.retry=1;const s=im.src;setTimeout(()=>{im.removeAttribute('src');im.src=s},500)}
+    else im.style.visibility='hidden'},true);
+  document.addEventListener('load',e=>{const im=e.target;if(im&&im.tagName==='IMG'&&im.style.visibility==='hidden')im.style.visibility=''},true);
+  const P=CanvasRenderingContext2D.prototype,dI=P.drawImage;
+  P.drawImage=function(im){if(im&&im.tagName==='IMG'&&(!im.complete||!im.naturalWidth))return;try{return dI.apply(this,arguments)}catch(err){}};
+})();
 })();
 </script>
 </body>
